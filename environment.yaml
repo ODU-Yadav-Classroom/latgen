@@ -5,10 +5,10 @@ channels:
 dependencies:
   - python=3.10
   - pip
+  - xopt
   # Remove after local testing suite
   - jupyter
   - ipykernel
   - matplotlib
   - pip:
       - cheetah-accelerator>=0.7.4
-      - xopt>=2.4
