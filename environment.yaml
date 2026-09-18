@@ -4,3 +4,11 @@ channels:
   - defaults
 dependencies:
   - python=3.10
+  - pip
+  - xopt=2.7.0
+  # Remove after local testing suite
+  - jupyter
+  - ipykernel
+  - matplotlib
+  - pip:
+      - cheetah-accelerator>=0.7.4
