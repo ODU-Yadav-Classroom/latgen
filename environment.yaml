@@ -4,6 +4,7 @@ channels:
   - defaults
 dependencies:
   - python=3.10
+  - distgen
   - pip
   # Remove after local testing suite
   - jupyter
