@@ -1,7 +1,9 @@
 """Latgen optimization methods
 
 Attributes:
-    TBW
+    GradientOptimization - Class responsible for optimizing arbitrary lattice
 """
 
-__all__ = []
+from .gradient import GradientOptimization
+
+__all__ = ["GradientOptimization"]

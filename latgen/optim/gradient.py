@@ -1,5 +1,102 @@
 """This module defines gradient-based optimization methods utilizing Cheetah
 
 Attributes:
-    TBR
+    GradientOptimization - Class responsible for optimizing arbitrary lattice
 """
+
+import copy
+
+import cheetah  # type: ignore
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+# Beam properties driven towards zero at the end of the lattice
+BEAM_OBSERVABLES = ("mu_x", "sigma_x", "mu_y", "sigma_y")
+
+
+# TODO: This only optimizes spot size and offset; this needs to be more general soon
+class GradientOptimization:
+    """This class is responsible for performing gradient-based optimization
+    for any arbitrary cheetah segment
+
+    Attributes:
+        optimize: For a given lattice and beam, optimize to minimize size and offset
+    """
+
+    def __init__(self, epochs: int, lr: float = 1e-3, device: str = "cpu") -> None:
+        """Constructor for GradientOptimization
+
+        Args:
+            epochs: Number of epochs to run
+            lr: Learning rate for the Adam optimizer
+            device: Torch device to run computation on
+        """
+        self.epochs = epochs
+        self.lr = lr
+        self.device = torch.device(device)
+
+    @staticmethod
+    def _designated_parameters(
+        lattice: cheetah.Segment,
+    ) -> dict[str, dict[str, nn.Parameter]]:
+        """Collect the parameters designated for optimization in a lattice"""
+        designated = {}
+        for element in lattice.flattened().elements:
+            params = dict(element.named_parameters(recurse=False))
+            if params:
+                designated[element.name] = params
+        return designated
+
+    def optimize(
+        self, lattice: cheetah.Segment, beam: cheetah.ParticleBeam
+    ) -> tuple[cheetah.Segment, dict, dict]:
+        """Optimize an arbitrary cheetah segment to minimize spot size and offset
+
+        Args:
+            lattice: The cheetah segment subject to optimization
+            beam: Beam to optimize the lattice for
+
+        Returns:
+            Tuple containing the optimized lattice, loss history,
+            and element value changes. Value changes are on an element basis
+            (ie: ["q1"]={"k1": [value_history]}).
+        """
+        # Work on a copy so the caller's lattice is left untouched
+        # Could in place flag this later
+        lattice = copy.deepcopy(lattice).to(self.device)
+        beam = beam.to(self.device)
+
+        designated = self._designated_parameters(lattice)
+        if not designated:
+            raise ValueError("Lattice contains no parameters to optimize")
+
+        optimizer = torch.optim.Adam(lattice.parameters(), lr=self.lr)
+
+        loss_history: dict[str, list[float]] = {
+            name: [] for name in ("loss", *BEAM_OBSERVABLES)
+        }
+        value_history: dict[str, dict[str, list]] = {
+            element: {attr: [] for attr in params}
+            for element, params in designated.items()
+        }
+
+        for _ in range(self.epochs):
+            optimizer.zero_grad()
+
+            out = lattice.track(beam)
+            observed = torch.stack([getattr(out, name) for name in BEAM_OBSERVABLES])
+
+            loss = F.mse_loss(observed, torch.zeros_like(observed))
+            loss.backward()
+
+            loss_history["loss"].append(loss.item())
+            for name, value in zip(BEAM_OBSERVABLES, observed.detach().cpu()):
+                loss_history[name].append(value.item())
+            for element, params in designated.items():
+                for attr, param in params.items():
+                    value_history[element][attr].append(param.detach().cpu().tolist())
+
+            optimizer.step()
+
+        return lattice, loss_history, value_history
