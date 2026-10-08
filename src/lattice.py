@@ -113,7 +113,7 @@ def generate_lattice(
         if gene == Element.D:
             
             ele = cheetah.Drift(
-                name=f"{i}_Drift",
+                name=f"ele_{i}_Drift",
                 length=torch.tensor(0.0),
                 metadata={"max_length": remaining_fixed_length,}, 
             )
@@ -125,7 +125,7 @@ def generate_lattice(
         elif gene == Element.Q:
 
             ele = cheetah.Quadrupole(
-                name=f"{i}_Quad",
+                name=f"ele_{i}_Quad",
                 length=torch.tensor(FIXED_QUAD_LENGTH),
                 metadata={"max_k1": MAX_MAGNET_GRAD / Brho_ref,}, 
             )
@@ -135,7 +135,7 @@ def generate_lattice(
         elif gene == Element.B:
 
             ele = cheetah.Dipole(
-                name=f"{i}_Dipole",
+                name=f"ele_{i}_Dipole",
                 length=torch.tensor(FIXED_DIPOLE_LENGTH),
                 k1=torch.tensor(FIXED_DIPOLE_K1),
                 metadata={"max_angle": MAX_DIPOLE_BEND,},
