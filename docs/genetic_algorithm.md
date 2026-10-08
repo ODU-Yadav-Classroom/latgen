@@ -35,7 +35,11 @@ print(segment.element_names)
 
 If this works, now generate a initial population for GA
 ```
-init_pop = create_initial_population(init_pop_size, genome_length, allowed_types, seed=seed)
+init_pop = create_initial_population(
+    init_pop_size, 
+    genome_length, 
+    allowed_types, 
+    seed=seed)
 ```
 Now we can cast this into our GA.
 
@@ -52,4 +56,20 @@ Use Xopt's `NSGA2Generator`. According to GitHub copilot, this is what the sourc
  - Keeps the best `population_size` individuals.
 7. Future generations are made from that evaluated population.
 
-Since we want only discrete, specific ID values for our genes (and not a uniform sample), we'll have to define our own initial population.
+Since we want only discrete, specific ID values for our genes (and not a uniform sample), we'll have to define our own initial population. This is handled in `custom_ngsa2.py`
+
+```
+generator_pop_size = 50
+
+initial_population = create_initial_population(
+    pop_size=generator_pop_size,
+    genome_length=genome_length,
+    allowed_genes=allowed_genes,
+)
+
+generator = SeededNSGA2Generator(
+    vocs=vocs,
+    population_size=generator_pop_size,
+    initial_population=initial_population,
+)
+```

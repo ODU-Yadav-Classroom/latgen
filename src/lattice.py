@@ -69,9 +69,9 @@ def _rigidity_electron(gamma: float):
 
 def generate_lattice(
     genome: Sequence[Any],
-    *,
     max_lattice_length: float,
     gamma_ref: float,
+    *,
     seed: int = DEFAULT_SEED,
 ) -> tuple[Segment, Sequence[Any]]:
     """Convert a genome of D/Q/B genes into a Cheetah lattice.
