@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import numpy as np
+import torch
+from typing import Sequence, Any
+from cheetah import Segment
+import cheetah
+
+from src.elements import Element
+from src.genome import DEFAULT_SEED
+
+
+FIXED_QUAD_LENGTH = 0.05    # m
+FIXED_DIPOLE_LENGTH = 0.10  # m
+FIXED_DIPOLE_K1 = 0.0 # 1/m^2
+
+MAX_MAGNET_GRAD = 250 # T/m, realistically the strongest magnet out there
+MAX_DIPOLE_BEND = 0.35 # rad ~ 20 degrees
+
+def _randomize_drift(ele: cheetah.Drift, rng: np.random.Generator):
+    if not "max_length" in ele.metadata:
+        raise ValueError("Key 'max_length' is required in drift metadata.")
+    
+    rand_length = rng.uniform(low=0.0, high=ele.metadata["max_length"])
+    ele.length = torch.tensor(rand_length)
+
+    return ele
+
+def _randomize_quadrupole(ele: cheetah.Quadrupole, rng: np.random.Generator):
+    if not "max_k1" in ele.metadata:
+        raise ValueError("Key 'max_k1' is required in quadrupole metadata.")
+    
+    rand_k1 = rng.uniform(low=0.0, high=ele.metadata["max_k1"])
+    ele.k1 = torch.tensor(rand_k1)
+
+    return ele
+
+def _randomize_dipole(ele: cheetah.Dipole, rng: np.random.Generator):
+    if not "max_angle" in ele.metadata:
+        raise ValueError("Key 'max_angle' is required in dipole metadata.")
+    max_angle = ele.metadata["max_angle"]
+    
+    rand_angle = rng.uniform(low=-max_angle, high=max_angle)
+    ele.angle = torch.tensor(rand_angle)
+
+    return ele
+
+
+def _fixed_lattice_length(genome: Sequence[Any], max_lattice_length: float):
+    fixed_length = sum(
+        FIXED_QUAD_LENGTH if gene == Element.Q
+        else FIXED_DIPOLE_LENGTH if gene == Element.B
+        else 0.0
+        for gene in genome
+    )
+
+    if fixed_length > max_lattice_length:
+        raise ValueError(
+            f"Genome requires {fixed_length:.3f} m of fixed-length "
+            f"elements, but max_lattice_length is "
+            f"{max_lattice_length:.3f} m."
+        )
+
+    return fixed_length
+
+def _rigidity_electron(gamma: float): 
+    # Tesla-meters
+    return 0.0017045 * np.sqrt(gamma**2 - 1)
+
+def generate_lattice(
+    genome: Sequence[Any],
+    *,
+    max_lattice_length: float,
+    gamma_ref: float,
+    seed: int = DEFAULT_SEED,
+) -> tuple[Segment, Sequence[Any]]:
+    """Convert a genome of D/Q/B genes into a Cheetah lattice.
+
+    Dev notes:
+        - Drift 
+         - lengths are randomized but constrained to the maximum lattice length.
+         - when maximum lattice length is reached, the drifts that come after are 
+           forced to have zero length.
+        - Quadrupole 
+         - lengths are fixed. 
+         - k1 is restricted to MAX_MAGNET_GRAD / reference rigidity
+        - Dipole 
+         - lengts are fixed.
+         - k1's are forced to be zero (I don't want to consider combined function dipoles for now).
+         - all dipoles are assumed perpendicular to the entrance face for simplicity.
+         - fringe effects are ignored and gap is the cheetah default
+         - deflection angles are retstricted to MAX_DIPOLE_BEND
+
+    Raises
+    ------
+    ValueError
+        If the fixed-length elements alone cannot fit inside
+        max_lattice_length.
+    """
+    rng = np.random.default_rng(seed)
+
+    # check that the fixed-length elements can fit.
+    fixed_length = _fixed_lattice_length(genome, max_lattice_length)
+
+    # remaining length available to the current/future drift element
+    remaining_fixed_length = max_lattice_length - fixed_length
+
+    elements: Sequence[cheetah.Element] = []
+    Brho_ref = _rigidity_electron(gamma_ref)
+
+    for i, gene in enumerate(genome):
+        # === cheetah drift element ===
+        if gene == Element.D:
+            
+            ele = cheetah.Drift(
+                name=f"{i}_Drift",
+                length=torch.tensor(0.0),
+                metadata={"max_length": remaining_fixed_length,}, 
+            )
+            _randomize_drift(ele, rng)
+
+            remaining_fixed_length -= ele.length.item()
+
+        # === cheetah quad element ===
+        elif gene == Element.Q:
+
+            ele = cheetah.Quadrupole(
+                name=f"{i}_Quad",
+                length=torch.tensor(FIXED_QUAD_LENGTH),
+                metadata={"max_k1": MAX_MAGNET_GRAD / Brho_ref,}, 
+            )
+            _randomize_quadrupole(ele, rng)
+
+        # === cheetah dipole element ===
+        elif gene == Element.B:
+
+            ele = cheetah.Dipole(
+                name=f"{i}_Dipole",
+                length=torch.tensor(FIXED_DIPOLE_LENGTH),
+                k1=torch.tensor(FIXED_DIPOLE_K1),
+                metadata={"max_angle": MAX_DIPOLE_BEND,},
+            )
+
+            _randomize_dipole(ele, rng)
+
+        else:
+            raise ValueError(f"Gene ID {gene} is not supported.")
+
+        elements.append(ele)
+
+    return Segment(elements), genome
