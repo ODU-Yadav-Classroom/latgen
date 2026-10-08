@@ -25,4 +25,12 @@ def random_genome(
     return genome
 
 
+def create_initial_population(
+    pop_size: int,
+    genome_length: int,
+    allowed_genes: Sequence[Any],
+    *,
+    seed: int = DEFAULT_SEED,
+) -> Sequence[Sequence[Any]]:
     
+    return [random_genome(genome_length, allowed_genes, seed=seed) for _ in range(pop_size)]
