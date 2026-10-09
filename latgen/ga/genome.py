@@ -7,7 +7,6 @@ from pydantic import model_validator
 
 from latgen.ga.lattice import convert_genome_to_lattice
 
-DEFAULT_SEED = 42
 
 class LatgenGenomeConfig:
     def __init__(
@@ -51,7 +50,7 @@ class LatgenGenomeConfig:
         self,
         pop_size: int,
         *,
-        seed: int = DEFAULT_SEED,
+        seed: int | None=None,
     ) -> Sequence[Sequence[Any]]:
         rng = np.random.default_rng(seed)
         return [self.random_genome(rng) for _ in range(pop_size)]

@@ -1,0 +1,121 @@
+"""setup for using Xopt's NSGA-II for latgen
+"""
+from __future__ import annotations
+
+import os
+from typing import Sequence
+from xopt import Evaluator, Xopt, VOCS
+from xopt.generators.ga.operators import DummyCrossover, DummyMutation
+
+from latgen.optim.gradient import BEAM_OBSERVABLES, GradientOptimization
+from latgen.ga.genome import LatgenGenomeConfig
+from latgen.ga.custom_nsga2 import SeededNSGA2Generator
+
+OBJECTIVES = {name: "MINIMIZE" for name in BEAM_OBSERVABLES} # TODO: mu_r = sqrt(mu_x^2 + mu_y^2)
+
+class LatgenXoptGeneticAlgorithm:
+    def __init__(
+        self,
+        epochs: int,
+        output_dir: str | os.PathLike,
+        genome_config: LatgenGenomeConfig,
+        optimizer: GradientOptimization,
+        crossover: DummyCrossover,
+        mutation: DummyMutation,
+        objectives: dict[str, str] = OBJECTIVES,
+        population_size: int = 50,
+    ):
+        """
+        epochs: int
+            Number of epochs to run GA
+        output_dir: str | os.PathLike
+            (Xopt) Directory to save algorithm state and population history. The path actually
+            written to, after expansion and collision avoidance, is `output_dir_resolved`.
+        """
+        self.epochs = epochs
+        self.output_dir = output_dir
+        self.genome_config = genome_config
+        self.optimizer = optimizer
+        self.objectives = objectives
+        self.crossover = crossover
+        self.mutation = mutation
+        self.pop_size = population_size
+
+    @staticmethod
+    def evaluate_genome(inputs: dict, genome_config: LatgenGenomeConfig) -> dict:
+        genome: Sequence[float] = [inputs[f"ID_{i}"] for i in range(genome_config.genome_length)]
+        beam: ParticleBeam = inputs["beam"]
+        optimizer: GradientOptimization = inputs["optimizer"]
+        
+        # compute objective values
+        lattice = genome_config.to_lattice(genome)
+        optim_lattice, _, ele_val_history = optimizer.optimize(lattice, beam)
+
+        # NOTE: absolute value to MINIMIZE to zero
+        vocs_objectives = {name: abs(getattr(optim_lattice, name)) for name in BEAM_OBSERVABLES}
+
+        # NOTE: passing additional metadata (this won't get processed by Xopt, but will get saved)
+        final_settings = {
+            ele: {param: val_history[-1] for param, val_history in params.items()}
+            for ele, params in ele_val_history.items()
+        }
+
+        return vocs_objectives | final_settings
+
+    @property
+    def xopt_vocs(self) -> VOCS:
+        return VOCS(
+            variables=self.individual.xopt_variables, 
+            objectives=self.objectives, 
+            constants={"beam": self.individual.input_beam, "optimizer": self.optimizer}
+            )
+
+    @property
+    def xopt_evaluator(self) -> Evaluator:
+        """ max_workers: Number of candidates to evaluate per xopt.step()
+                For GA, we want this to be the population size.
+        """
+        return Evaluator(
+            function=self.evaluate_genome, 
+            function_kwargs={"genome_config": self.genome_config},
+            max_workers=self.pop_size,
+            )
+
+    def run_ga(
+            self,
+            checkpoint_freq: int = 1,
+            checkpoint_file: str | None=None,
+            deduplicate_output: bool = False,
+        ) -> Xopt:
+        """
+        checkpoint_freq : int, default=1
+            (Xopt) Frequency (in generations) at which to save checkpoints.
+        checkpoint_file : str, optional
+            (Xopt) Path to checkpoint file to load from. If provided, the generator will be initialized
+            from the checkpoint state. 
+        deduplicate_output : bool, default=False
+            (Xopt) Whether to ensure all generated candidates are unique.
+        """
+        
+        if checkpoint_file is None:
+            init_pop = self.genome_config.create_random_population(self.pop_size)
+        else:
+            init_pop = []
+
+        generator = SeededNSGA2Generator(
+            initial_population=init_pop,
+            vocs=self.xopt_vocs,
+            population_size=self.pop_size,
+            crossover_operator=self.crossover,
+            mutation_operator=self.mutation,
+            output_dir=self.output_dir,
+            checkpoint_freq=checkpoint_freq,
+            checkpoint_file=checkpoint_file,
+            deduplicate_output=deduplicate_output,
+        )
+
+        xopt_ga = Xopt(generator=generator, evaluator=self.xopt_evaluator)
+        for _ in range(self.epochs):
+            xopt_ga.step()
+
+        return xopt_ga
