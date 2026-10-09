@@ -12,6 +12,7 @@ FIXED_QUAD_LENGTH = 0.05    # m
 FIXED_DIPOLE_LENGTH = 0.10  # m
 FIXED_DIPOLE_K1 = 0.0 # 1/m^2
 
+# TODO: make these a constraint in LatgenGenomeConfig
 MAX_MAGNET_GRAD = 250 # T/m, realistically the strongest magnet out there
 MAX_DIPOLE_BEND = 0.35 # rad ~ 20 degrees
 
@@ -76,9 +77,8 @@ def convert_genome_to_lattice(
 
     Dev notes:
         Drift 
-         - lengths are randomized but constrained to the maximum lattice length.
-         - when maximum lattice length is reached, the drifts that come after are 
-           forced to have zero length.
+         - lengths are randomized but constrained to (maximum lattice length) - (total fixed length).
+         - when maximum lattice length is reached, drifts that come after will have zero length.
         Quadrupole 
          - lengths are fixed. 
          - k1 is restricted to MAX_MAGNET_GRAD / reference rigidity
