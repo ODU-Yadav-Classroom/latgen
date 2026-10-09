@@ -7,6 +7,7 @@ from pydantic import model_validator
 
 from latgen.ga.lattice import convert_genome_to_lattice
 
+M_E_EV = 0.51099895e6 # mass of electron (eV)
 
 class LatgenGenomeConfig:
     def __init__(
@@ -21,7 +22,8 @@ class LatgenGenomeConfig:
         self.max_lattice_length = max_lattice_length
         self.input_beam = input_beam
 
-        self.gamma_ref = input_beam.relativistic_gamma.item()
+        # TODO: verify ParticleBeam.energy is not kinetic energy
+        self.gamma_ref = input_beam.energy.item() / M_E_EV
 
     @model_validator(mode='after')
     def validate_genome_settings(self):
