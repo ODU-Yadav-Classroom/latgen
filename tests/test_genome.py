@@ -1,5 +1,25 @@
 """Tests for latgen.ga.genome.LatgenGenomeConfig"""
 
+import pytest
+import numpy as np
+from latgen.ga.genes import Element
+from latgen.ga.genome import LatgenGenomeConfig
+
+
+@pytest.fixture
+def rng():
+    return np.random.default_rng(42)
+
+
+@pytest.fixture
+def genome_config(beam) -> LatgenGenomeConfig:
+    return LatgenGenomeConfig(
+        genome_length=5,
+        allowed_genes=[Element.D, Element.B, Element.Q],
+        max_lattice_length=10.0,
+        input_beam=beam,
+    )
+
 
 class TestCreateRandomGenome:
     def test_random_genome_length_and_types(self, genome_config, rng):

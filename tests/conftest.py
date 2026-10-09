@@ -4,30 +4,7 @@ import cheetah  # type: ignore
 import pytest
 import torch
 import torch.nn as nn
-import numpy as np
 from distgen import Generator  # type: ignore
-from latgen.ga.genes import Element
-from latgen.ga.genome import LatgenGenomeConfig
-
-
-@pytest.fixture
-def rng():
-    return np.random.default_rng(42)
-
-
-@pytest.fixture
-def genome():
-    return [Element.D, Element.B, Element.Q]
-
-
-@pytest.fixture
-def genome_config(beam) -> LatgenGenomeConfig:
-    return LatgenGenomeConfig(
-        genome_length=5,
-        allowed_genes=[Element.D, Element.B, Element.Q],
-        max_lattice_length=10.0,
-        input_beam=beam,
-    )
 
 
 @pytest.fixture
