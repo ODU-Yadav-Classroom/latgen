@@ -7,7 +7,6 @@ from cheetah import Segment
 import cheetah
 
 from src.genes import Element
-from src.genome import DEFAULT_SEED
 
 
 FIXED_QUAD_LENGTH = 0.05    # m
@@ -46,7 +45,7 @@ def _randomize_dipole(ele: cheetah.Dipole, rng: np.random.Generator):
     return ele
 
 
-def _fixed_lattice_length(genome: Sequence[Any], max_lattice_length: float):
+def _fixed_lattice_length(genome: Sequence[float], max_lattice_length: float):
     fixed_length = sum(
         FIXED_QUAD_LENGTH if gene == Element.Q
         else FIXED_DIPOLE_LENGTH if gene == Element.B
@@ -68,23 +67,23 @@ def _rigidity_electron(gamma: float):
     return 0.0017045 * np.sqrt(gamma**2 - 1)
 
 def convert_genome_to_lattice(
-    genome: Sequence[Any],
+    genome: Sequence[float],
     max_lattice_length: float,
     gamma_ref: float,
     *,
-    seed: int = DEFAULT_SEED,
-) -> tuple[Segment, Sequence[Any]]:
+    seed: int | None=None,
+) -> tuple[Segment, Sequence[float]]:
     """Convert a genome of D/Q/B genes into a Cheetah lattice.
 
     Dev notes:
-        - Drift 
+        Drift 
          - lengths are randomized but constrained to the maximum lattice length.
          - when maximum lattice length is reached, the drifts that come after are 
            forced to have zero length.
-        - Quadrupole 
+        Quadrupole 
          - lengths are fixed. 
          - k1 is restricted to MAX_MAGNET_GRAD / reference rigidity
-        - Dipole 
+        Dipole 
          - lengts are fixed.
          - k1's are forced to be zero (I don't want to consider combined function dipoles for now).
          - all dipoles are assumed perpendicular to the entrance face for simplicity.
