@@ -6,7 +6,7 @@ from typing import Sequence, Any
 from cheetah import Segment
 import cheetah
 
-from src.elements import Element
+from src.genes import Element
 from src.genome import DEFAULT_SEED
 
 
@@ -67,7 +67,7 @@ def _rigidity_electron(gamma: float):
     # Tesla-meters
     return 0.0017045 * np.sqrt(gamma**2 - 1)
 
-def generate_lattice(
+def convert_genome_to_lattice(
     genome: Sequence[Any],
     max_lattice_length: float,
     gamma_ref: float,
