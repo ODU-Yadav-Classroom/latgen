@@ -2,11 +2,10 @@ from __future__ import annotations
 
 import numpy as np
 import torch
-from typing import Sequence, Any
-from cheetah import Segment
+from typing import Sequence
 import cheetah
 
-from src.genes import Element
+from latgen.ga.genes import Element
 
 
 FIXED_QUAD_LENGTH = 0.05    # m
@@ -72,7 +71,7 @@ def convert_genome_to_lattice(
     gamma_ref: float,
     *,
     seed: int | None=None,
-) -> tuple[Segment, Sequence[float]]:
+) -> tuple[cheetah.Segment, Sequence[float]]:
     """Convert a genome of D/Q/B genes into a Cheetah lattice.
 
     Dev notes:
@@ -147,4 +146,4 @@ def convert_genome_to_lattice(
 
         elements.append(ele)
 
-    return Segment(elements), genome
+    return cheetah.Segment(elements), genome
