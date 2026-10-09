@@ -11,16 +11,6 @@ def rng():
     return np.random.default_rng(42)
 
 
-@pytest.fixture
-def genome_config(beam) -> LatgenGenomeConfig:
-    return LatgenGenomeConfig(
-        genome_length=5,
-        allowed_genes=[Element.D, Element.B, Element.Q],
-        max_lattice_length=10.0,
-        input_beam=beam,
-    )
-
-
 class TestCreateRandomGenome:
     def test_random_genome_length_and_types(self, genome_config, rng):
         allowed_genes = [0.1, 0.5, 0.9, 1.2]
