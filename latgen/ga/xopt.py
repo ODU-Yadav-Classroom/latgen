@@ -65,9 +65,9 @@ class LatgenXoptGeneticAlgorithm:
     @property
     def xopt_vocs(self) -> VOCS:
         return VOCS(
-            variables=self.individual.xopt_variables, 
+            variables=self.genome_config.xopt_variables, 
             objectives=self.objectives, 
-            constants={"beam": self.individual.input_beam, "optimizer": self.optimizer}
+            constants={"beam": self.genome_config.input_beam, "optimizer": self.optimizer}
             )
 
     @property
@@ -96,7 +96,7 @@ class LatgenXoptGeneticAlgorithm:
         deduplicate_output : bool, default=False
             (Xopt) Whether to ensure all generated candidates are unique.
         """
-        
+
         if checkpoint_file is None:
             init_pop = self.genome_config.create_random_population(self.pop_size)
         else:
