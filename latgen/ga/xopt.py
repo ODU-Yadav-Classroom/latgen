@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import os
 from typing import Sequence
+from cheetah import ParticleBeam
 from xopt import Evaluator, Xopt, VOCS
-from xopt.generators.ga.operators import DummyCrossover, DummyMutation
+from xopt.generators.ga.operators import CrossoverOperator, MutationOperator
 
 from latgen.optim.gradient import BEAM_OBSERVABLES, GradientOptimization
 from latgen.ga.genome import LatgenGenomeConfig
@@ -19,8 +20,8 @@ class LatgenXoptGeneticAlgorithm:
         epochs: int,
         genome_config: LatgenGenomeConfig,
         optimizer: GradientOptimization,
-        crossover: DummyCrossover,
-        mutation: DummyMutation,
+        crossover: CrossoverOperator,
+        mutation: MutationOperator,
         output_dir: str | os.PathLike | None=None,
         objectives: dict[str, str] = OBJECTIVES,
         population_size: int = 50,

@@ -26,8 +26,8 @@ x_dist:
 
 y_dist:
   type: gaussian
-  avg_x: {value: 0.2, units: mm}
-  sigma_x: {value: 0.4, units: mm}
+  avg_y: {value: 0.2, units: mm}
+  sigma_y: {value: 0.4, units: mm}
   n_sigma_cutoff: 3
 
 # longitudinal distribution
