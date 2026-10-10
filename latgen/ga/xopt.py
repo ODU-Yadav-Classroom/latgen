@@ -17,20 +17,38 @@ class LatgenXoptGeneticAlgorithm:
     def __init__(
         self,
         epochs: int,
-        output_dir: str | os.PathLike,
         genome_config: LatgenGenomeConfig,
         optimizer: GradientOptimization,
         crossover: DummyCrossover,
         mutation: DummyMutation,
+        output_dir: str | os.PathLike | None=None,
         objectives: dict[str, str] = OBJECTIVES,
         population_size: int = 50,
     ):
         """
+        Parameters
+        -----
         epochs: int
-            Number of epochs to run GA
-        output_dir: str | os.PathLike
+            Number of epochs to run GA (i.e. number of generations to consider)
+        genome_config: LatgenGenomeConfig
+            configuration settings for each genome individual
+        optimizer: GradientOptimization
+            tony's optimizer class for inner optimization layer
+        crossover: (#TODO)
+            custom Xopt GA crossover operator
+        mutation: (#TODO)
+            custom Xopt GA mutation operator
+        output_dir: str | os.PathLike, optional
             (Xopt) Directory to save algorithm state and population history. The path actually
             written to, after expansion and collision avoidance, is `output_dir_resolved`.
+        objectives: dict[str, str] = OBJECTIVES
+            currently only supports BEAM_OBSERVABLES from optim.gradient
+        population_size: int = 50
+            population size of each generation
+
+        Attributes
+        -----
+        run_ga: Runs the GA. You can come back from a checkpoint by specifying checkpoint_file
         """
         self.epochs = epochs
         self.output_dir = output_dir
@@ -43,7 +61,7 @@ class LatgenXoptGeneticAlgorithm:
 
     @staticmethod
     def evaluate_genome(inputs: dict, genome_config: LatgenGenomeConfig) -> dict:
-        genome: Sequence[float] = [inputs[f"ID_{i}"] for i in range(genome_config.genome_length)]
+        genome: Sequence[float] = [float(int(inputs[f"gene_{i}"])) for i in range(genome_config.genome_length)]
         beam: ParticleBeam = inputs["beam"]
         optimizer: GradientOptimization = inputs["optimizer"]
         
@@ -98,7 +116,7 @@ class LatgenXoptGeneticAlgorithm:
         """
 
         if checkpoint_file is None:
-            init_pop = self.genome_config.create_random_population(self.pop_size)
+            init_pop = self.genome_config.random_population(self.pop_size)
         else:
             init_pop = []
 
@@ -114,7 +132,12 @@ class LatgenXoptGeneticAlgorithm:
             deduplicate_output=deduplicate_output,
         )
 
-        xopt_ga = Xopt(generator=generator, evaluator=self.xopt_evaluator)
+        xopt_ga = Xopt(
+            vocs=self.xopt_vocs,
+            generator=generator, 
+            evaluator=self.xopt_evaluator
+        )
+
         for _ in range(self.epochs):
             xopt_ga.step()
 

@@ -1,9 +1,20 @@
+""" convert_genome_to_lattice()
+        convert a genome (list of gene IDs) into a cheetah lattice 
+
+Dev notes:
+    - All elements are given random initial values via _random_{element-name}()
+    - Currently only supports Quad, Dipole, Drift elements. 
+    - nn.Parameter = quad.k1, dipole.angle, drift.length
+"""
+
 from __future__ import annotations
 
 import numpy as np
 import torch
-from typing import Sequence
+import torch.nn as nn
 import cheetah
+from typing import Sequence
+
 
 from latgen.ga.genes import Element
 
@@ -16,23 +27,26 @@ FIXED_DIPOLE_K1 = 0.0 # 1/m^2
 MAX_MAGNET_GRAD = 250 # T/m, realistically the strongest magnet out there
 MAX_DIPOLE_BEND = 0.35 # rad ~ 20 degrees
 
+
 def _randomize_drift(ele: cheetah.Drift, rng: np.random.Generator):
     if not "max_length" in ele.metadata:
         raise ValueError("Key 'max_length' is required in drift metadata.")
     
     rand_length = rng.uniform(low=0.0, high=ele.metadata["max_length"])
-    ele.length = torch.tensor(rand_length)
+    ele.length = nn.Parameter(torch.tensor(rand_length))
 
     return ele
+
 
 def _randomize_quadrupole(ele: cheetah.Quadrupole, rng: np.random.Generator):
     if not "max_k1" in ele.metadata:
         raise ValueError("Key 'max_k1' is required in quadrupole metadata.")
     
     rand_k1 = rng.uniform(low=0.0, high=ele.metadata["max_k1"])
-    ele.k1 = torch.tensor(rand_k1)
+    ele.k1 = nn.Parameter(torch.tensor(rand_k1))
 
     return ele
+
 
 def _randomize_dipole(ele: cheetah.Dipole, rng: np.random.Generator):
     if not "max_angle" in ele.metadata:
@@ -40,7 +54,7 @@ def _randomize_dipole(ele: cheetah.Dipole, rng: np.random.Generator):
     max_angle = ele.metadata["max_angle"]
     
     rand_angle = rng.uniform(low=-max_angle, high=max_angle)
-    ele.angle = torch.tensor(rand_angle)
+    ele.angle = nn.Parameter(torch.tensor(rand_angle))
 
     return ele
 
@@ -62,9 +76,11 @@ def _fixed_lattice_length(genome: Sequence[float], max_lattice_length: float):
 
     return fixed_length
 
+
 def _rigidity_electron(gamma: float): 
     # Tesla-meters
     return 0.0017045 * np.sqrt(gamma**2 - 1)
+
 
 def convert_genome_to_lattice(
     genome: Sequence[float],
@@ -88,6 +104,19 @@ def convert_genome_to_lattice(
          - all dipoles are assumed perpendicular to the entrance face for simplicity.
          - fringe effects are ignored and gap is the cheetah default
          - deflection angles are retstricted to MAX_DIPOLE_BEND
+    
+    Parameters
+    ------
+    genome: Sequence[float]
+        a sequence of gene IDs (currently defined as floats in latgen.ga.genes)
+    max_lattice_length: float
+        maximum possible lattice length
+    gamma_ref: float
+        reference gamma for dipole bend
+
+    Returns
+    ------
+    cheetah.Segment(elements), genome
 
     Raises
     ------
