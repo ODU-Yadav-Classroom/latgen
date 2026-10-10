@@ -7,7 +7,7 @@ from latgen.optim.gradient import GradientOptimization, BEAM_OBSERVABLES
 from latgen.ga.xopt import LatgenXoptGeneticAlgorithm
 
 
-def fake_evaluate_genome(inputs, genome_config):
+def fake_evaluate_genome(inputs, genome_config, beam, optimizer):
     metadata = {"dummy": True}
     return {name: 0.0 for name in BEAM_OBSERVABLES} | metadata
 
@@ -34,10 +34,7 @@ def test_xopt_vocs_uses_genome_variables_and_objectives(genetic_algorithm):
         for name, bounds in genetic_algorithm.genome_config.xopt_variables.items()
     }
     assert set(vocs.objective_names) == set(BEAM_OBSERVABLES)
-    assert vocs.constants == {
-        "beam": genetic_algorithm.genome_config.input_beam,
-        "optimizer": genetic_algorithm.optimizer,
-    }
+    assert vocs.constants == {}
 
 
 def test_xopt_evaluator_has_correct_settings(genetic_algorithm):
@@ -45,7 +42,11 @@ def test_xopt_evaluator_has_correct_settings(genetic_algorithm):
 
     assert evaluator.max_workers == genetic_algorithm.pop_size
     assert evaluator.function == genetic_algorithm.evaluate_genome
-    assert evaluator.function_kwargs == {"genome_config": genetic_algorithm.genome_config}
+    assert evaluator.function_kwargs == {
+        "genome_config": genetic_algorithm.genome_config,
+        "beam": genetic_algorithm.genome_config.input_beam,
+        "optimizer": genetic_algorithm.optimizer,
+    }
 
 
 def test_run_ga_creates_and_runs_xopt_problem(genetic_algorithm, monkeypatch):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 from typing import Sequence
 from cheetah import ParticleBeam
+import torch
 from xopt import Evaluator, Xopt, VOCS
 from xopt.generators.ga.operators import CrossoverOperator, MutationOperator
 
@@ -61,17 +62,27 @@ class LatgenXoptGeneticAlgorithm:
         self.pop_size = population_size
 
     @staticmethod
-    def evaluate_genome(inputs: dict, genome_config: LatgenGenomeConfig) -> dict:
+    def evaluate_genome(
+        inputs: dict,
+        genome_config: LatgenGenomeConfig,
+        beam: ParticleBeam,
+        optimizer: GradientOptimization,
+    ) -> dict:
         genome: Sequence[float] = [float(int(inputs[f"gene_{i}"])) for i in range(genome_config.genome_length)]
-        beam: ParticleBeam = inputs["beam"]
-        optimizer: GradientOptimization = inputs["optimizer"]
         
         # compute objective values
         lattice = genome_config.to_lattice(genome)
         optim_lattice, _, ele_val_history = optimizer.optimize(lattice, beam)
 
+        # TODO: retrieve obj. values from optimizer instead of running beam again
+        with torch.no_grad():
+            optim_beam = optim_lattice.track(beam)
+
         # NOTE: absolute value to MINIMIZE to zero
-        vocs_objectives = {name: abs(getattr(optim_lattice, name)) for name in BEAM_OBSERVABLES}
+        vocs_objectives = {
+            name: float(abs(getattr(optim_beam, name)))
+            for name in BEAM_OBSERVABLES
+        }
 
         # NOTE: passing additional metadata (this won't get processed by Xopt, but will get saved)
         final_settings = {
@@ -85,8 +96,7 @@ class LatgenXoptGeneticAlgorithm:
     def xopt_vocs(self) -> VOCS:
         return VOCS(
             variables=self.genome_config.xopt_variables, 
-            objectives=self.objectives, 
-            constants={"beam": self.genome_config.input_beam, "optimizer": self.optimizer}
+            objectives=self.objectives,
             )
 
     @property
@@ -96,7 +106,11 @@ class LatgenXoptGeneticAlgorithm:
         """
         return Evaluator(
             function=self.evaluate_genome, 
-            function_kwargs={"genome_config": self.genome_config},
+            function_kwargs={
+                "genome_config": self.genome_config,
+                "beam": self.genome_config.input_beam,
+                "optimizer": self.optimizer,
+            },
             max_workers=self.pop_size,
             )
 
