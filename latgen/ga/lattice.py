@@ -82,7 +82,7 @@ def _rigidity_electron(gamma: float):
     return 0.0017045 * np.sqrt(gamma**2 - 1)
 
 
-def convert_genome_to_lattice(
+def convert_genome_to_randomized_lattice(
     genome: Sequence[float],
     max_lattice_length: float,
     gamma_ref: float,

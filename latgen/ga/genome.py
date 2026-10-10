@@ -5,7 +5,7 @@ from typing import Sequence, Any
 from cheetah import ParticleBeam, Segment
 from pydantic import model_validator
 
-from latgen.ga.lattice import convert_genome_to_lattice
+from latgen.ga.lattice import convert_genome_to_randomized_lattice
 
 M_E_EV = 0.51099895e6 # mass of electron (eV)
 
@@ -84,6 +84,6 @@ class LatgenGenomeConfig:
         return [self.random_genome(rng) for _ in range(pop_size)]
     
 
-    def to_lattice(self, genome: Sequence[float], seed: int | None=None) -> Segment:
-        lattice, _ = convert_genome_to_lattice(genome, self.max_lattice_length, self.gamma_ref, seed=seed)
+    def to_randomized_lattice(self, genome: Sequence[float], seed: int | None=None) -> Segment:
+        lattice, _ = convert_genome_to_randomized_lattice(genome, self.max_lattice_length, self.gamma_ref, seed=seed)
         return lattice
