@@ -4,44 +4,8 @@ Dev notes:
  - This means the initial population will simply look like `[[1.0, 2.0, 2.0,...], [3.0, 2.0,...], ...]`
 * *Genome to lattice*: Within the evaluation layer, the genome gets converted into a cheetah segment. See the section on genome and lattice.
 
-## Test Single Genome and Initial Population
-How to generate a single genome for testing. Currently supports Dipole (ID: 1.0), Quadrupole (ID: 2.0), and Dipole (ID: 3.0).
-Note that `generate_lattice()` casts random values to each element type within the defined constraints.
-
-```
-from src.elements import Element # readable ID mapping
-from src.genome import random_genome, create_initial_population
-from src.lattice import generate_lattice 
-
-# setup
-genome_length = 10
-allowed_genes = [Element.D, Element.Q, Element.B]
-max_lattice_length = 10.0
-gamma_ref = 10.0
-init_pop_size = 100
-seed = 42
-
-# rng
-rng = np.random.default_rng(seed)
-
-# generate a genome of length 10
-genome = random_genome(genome_length, allowed_genes, rng)
-print(genome)
-
-# convert genome into cheetah segment and verify that it works
-segment, genome = generate_lattice(genome, max_lattice_length, gamma_ref, seed=seed)
-print(segment.element_names)
-```
-
-If this works, now generate a initial population for GA
-```
-init_pop = create_initial_population(
-    init_pop_size, 
-    genome_length, 
-    allowed_types, 
-    seed=seed)
-```
-Now we can cast this into our GA.
+## Quick Run
+Follow the script `ga_demo.py` to see the workflow.
 
 ## Genetic Algorithm
 Use Xopt's `NSGA2Generator`. According to GitHub copilot, this is what the source code for version 2.7.0 does:
@@ -57,19 +21,3 @@ Use Xopt's `NSGA2Generator`. According to GitHub copilot, this is what the sourc
 7. Future generations are made from that evaluated population.
 
 Since we want only discrete, specific ID values for our genes (and not a uniform sample), we'll have to define our own initial population. This is handled in `custom_ngsa2.py`
-
-```
-generator_pop_size = 50
-
-initial_population = create_initial_population(
-    pop_size=generator_pop_size,
-    genome_length=genome_length,
-    allowed_genes=allowed_genes,
-)
-
-generator = SeededNSGA2Generator(
-    vocs=vocs,
-    population_size=generator_pop_size,
-    initial_population=initial_population,
-)
-```
