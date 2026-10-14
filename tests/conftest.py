@@ -6,6 +6,18 @@ import torch
 import torch.nn as nn
 from distgen import Generator  # type: ignore
 
+from latgen.ga.genome import LatgenGenomeConfig
+from latgen.ga.genes import Element
+
+@pytest.fixture
+def genome_config(beam) -> LatgenGenomeConfig:
+    return LatgenGenomeConfig(
+        genome_length=5,
+        allowed_genes=[Element.D, Element.B, Element.Q],
+        max_lattice_length=10.0,
+        input_beam=beam,
+    )
+
 
 @pytest.fixture
 def lattice() -> cheetah.Segment:

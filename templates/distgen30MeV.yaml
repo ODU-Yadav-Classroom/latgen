@@ -1,0 +1,49 @@
+# species
+species: electron
+n_particle: 10000
+total_charge: {value: 5.0, units: pC}
+random: 
+  type: hammersley
+
+# starting coordinates
+start:
+  type: time
+  tstart: {value: 0.0, units: s}
+
+# beam kinetic energy
+KE_dist:
+  type: gaussian
+  avg_KE: {value: 30.0, units: MeV}
+  sigma_KE: {value: 15.0, units: keV}
+  n_sigma_cutoff: 3
+
+# transverse distribution (off-centered)
+x_dist:
+  type: gaussian
+  avg_x: {value: 0.2, units: mm}
+  sigma_x: {value: 0.4, units: mm}
+  n_sigma_cutoff: 3
+
+y_dist:
+  type: gaussian
+  avg_y: {value: 0.2, units: mm}
+  sigma_y: {value: 0.4, units: mm}
+  n_sigma_cutoff: 3
+
+# longitudinal distribution
+z_dist:
+  type: gaussian
+  sigma_z: {value: 100.0, units: um}
+  n_sigma_cutoff: 3.0
+
+# Transverse X distribution (emittance_n = sigma_x * sigma_px = 5 um rad)
+px_dist:
+  type: gaussian
+  sigma_px: {value: 0.05, units: MeV/c}
+  n_sigma_cutoff: 3.0
+
+# Transverse Y distribution (emittance_n = sigma_y * sigma_py = 5 um rad)
+py_dist:
+  type: gaussian
+  sigma_py: {value: 0.05, units: MeV/c}
+  n_sigma_cutoff: 3.0
