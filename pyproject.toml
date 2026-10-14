@@ -6,7 +6,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "xopt==2.7.0",
-    "cheetah-accelerator>=0.8.5",
+    "cheetah-accelerator>=0.8.4",
 ]
 
 [dependency-groups]
