@@ -125,7 +125,7 @@ class LatgenXoptGeneticAlgorithm:
             self,
             checkpoint_freq: int = 1,
             checkpoint_file: str | None=None,
-            deduplicate_output: bool = False,
+            deduplicate_output: bool = True,
         ) -> Xopt:
         """
         checkpoint_freq : int, default=1
@@ -133,7 +133,7 @@ class LatgenXoptGeneticAlgorithm:
         checkpoint_file : str, optional
             (Xopt) Path to checkpoint file to load from. If provided, the generator will be initialized
             from the checkpoint state. 
-        deduplicate_output : bool, default=False
+        deduplicate_output : bool, default=True
             (Xopt) Whether to ensure all generated candidates are unique.
         """
 

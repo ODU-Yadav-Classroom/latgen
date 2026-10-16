@@ -59,7 +59,7 @@ if __name__ == "__main__":
     beam = input_beam(distgen_input)
     
     latgen_ga = ga_configure(ga_epochs=10, optim_epochs=100, input_beam=beam, output_dir=output_dir)
-    latgen_ga.run_ga(checkpoint_freq=1, deduplicate_output=False)
+    latgen_ga.run_ga(checkpoint_freq=1, deduplicate_output=True)
     # best_cand_spot = latgen_ga.get_best_spot_size_candidate()
     # best_cand_cent = latgen_ga.get_best_centroid_candidate()
 
