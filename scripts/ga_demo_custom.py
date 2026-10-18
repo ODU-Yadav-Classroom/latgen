@@ -26,15 +26,17 @@ def input_beam(input_path: str) -> cheetah.ParticleBeam:
     return beam
 
 def ga_configure(
-        ga_epochs: int,
+        generations: int,
+        genome_length: int,
+        population_size: int,
         optim_epochs: int, 
         input_beam: cheetah.ParticleBeam, 
         output_dir: str,
         mutation_probability: float | None=None, 
         ):
-    # config settings for length 5 genomes and max lattice length 10 meters.
+    # config settings for genomes with max lattice length 10 meters.
     genome_config = LatgenGenomeConfig(
-        genome_length=5,
+        genome_length=genome_length,
         allowed_genes=[Element.D, Element.B, Element.Q],
         max_lattice_length=10.0,
         input_beam=input_beam,
@@ -49,13 +51,13 @@ def ga_configure(
 
     # genetic algorithm object
     xopt_ga = LatgenXoptGeneticAlgorithm(
-        epochs=ga_epochs,
+        epochs=generations,
         genome_config=genome_config,
         optimizer=optim,
         crossover=crossover,
         mutation=mutation,
         output_dir=output_dir,
-        population_size=10,
+        population_size=population_size,
     )
 
     return xopt_ga
@@ -69,12 +71,13 @@ if __name__ == "__main__":
     beam = input_beam(distgen_input)
     
     latgen_ga = ga_configure(
-        ga_epochs=10, mutation_probability=0.1,
-        optim_epochs=100, input_beam=beam, 
-        output_dir=output_dir
+        generations=100, 
+        genome_length=10,
+        population_size=15,
+        mutation_probability=0.1,
+        optim_epochs=30, 
+        input_beam=beam, 
+        output_dir=output_dir,
     )
-    latgen_ga.run_ga(checkpoint_freq=1, deduplicate_output=True)
-    # best_cand_spot = latgen_ga.get_best_spot_size_candidate()
-    # best_cand_cent = latgen_ga.get_best_centroid_candidate()
-
+    latgen_ga.run_ga(checkpoint_freq=1, deduplicate_output=False)
 

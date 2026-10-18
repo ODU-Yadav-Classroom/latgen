@@ -4,7 +4,7 @@
 
 """
 from xopt.generators.ga.nsga2 import NSGA2Generator
-from xopt.generators.ga.operators import CrossoverOperator, MutationOperator
+from xopt.generators.ga.operators import DummyCrossover, DummyMutation
 from pydantic import Field
 from typing import Literal, Annotated, Optional, Tuple, Sequence
 import numpy as np
@@ -51,11 +51,11 @@ class SeededNSGA2Generator(NSGA2Generator):
         return super()._generate(n_candidates)
 
 
-class TwoPointCrossover(CrossoverOperator):
+class TwoPointCrossover(DummyCrossover):
     """ Two-point crossover that swaps intact contiguous chunks between two parents.
     The hope is that the offspring inherits convenient lattice structures (ex, QF-Drift-QD triplets).
     """
-    name: Literal["two_point_crossover"] = "two_point_crossover"
+    name: Literal["_dummy"] = "_dummy"
 
     def __call__(self, parent_a: np.ndarray, parent_b: np.ndarray, bounds: np.ndarray
         ) -> Tuple[np.ndarray, np.ndarray]:
@@ -106,7 +106,7 @@ class TwoPointCrossover(CrossoverOperator):
         return c1, c2
 
 
-class CategoricalMutation(MutationOperator):
+class CategoricalMutation(DummyMutation):
     """ Categorical mutation that replaces a random gene with a completely 
     new, randomly chosen valid gene (excluding the current value).
 
@@ -123,14 +123,14 @@ class CategoricalMutation(MutationOperator):
     numpy.ndarray 
         Mutated genome
     """
-    name: Literal["categorical_mutation"] = "categorical_mutation"
+    name: Literal["_dummy"] = "_dummy"
     
     pm: Annotated[
         Optional[float], 
         Field(strict=True, ge=0, le=1, description="Mutation probability or 1/n if None")
     ] = None # same as xopt source
 
-    allowed_genes: Sequence[float] = Field(strict=True, min_length=1)
+    allowed_genes: Sequence[float] = Field(min_length=1)
 
     def __call__(self, parent: np.ndarray, bounds: np.ndarray) -> np.ndarray:
         pm = 1.0 / parent.size if self.pm is None else self.pm # default 1/n
