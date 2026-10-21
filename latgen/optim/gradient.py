@@ -5,6 +5,7 @@ Attributes:
 """
 
 import copy
+from typing import Callable
 
 import cheetah  # type: ignore
 import torch
@@ -49,13 +50,18 @@ class GradientOptimization:
         return designated
 
     def optimize(
-        self, lattice: cheetah.Segment, beam: cheetah.ParticleBeam
+        self,
+        lattice: cheetah.Segment,
+        beam: cheetah.ParticleBeam,
+        projection: Callable[[cheetah.Segment], None] | None = None,
     ) -> tuple[cheetah.Segment, dict, dict]:
         """Optimize an arbitrary cheetah segment to minimize spot size and offset
 
         Args:
             lattice: The cheetah segment subject to optimization
             beam: Beam to optimize the lattice for
+            projection: Optional in-place function applied to the lattice after
+                every optimizer step (ie: clamping parameters into bounds)
 
         Returns:
             Tuple containing the optimized lattice, loss history,
@@ -98,5 +104,7 @@ class GradientOptimization:
                     value_history[element][attr].append(param.detach().cpu().tolist())
 
             optimizer.step()
+            if projection is not None:
+                projection(lattice)
 
         return lattice, loss_history, value_history
