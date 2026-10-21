@@ -25,17 +25,30 @@ class GradientOptimization:
         optimize: For a given lattice and beam, optimize to minimize size and offset
     """
 
-    def __init__(self, epochs: int, lr: float = 1e-3, device: str = "cpu") -> None:
+    def __init__(
+        self,
+        epochs: int,
+        lr: float = 1e-3,
+        device: str = "cpu",
+        lr_final: float | None = None,
+        keep_best: bool = False,
+    ) -> None:
         """Constructor for GradientOptimization
 
         Args:
             epochs: Number of epochs to run
             lr: Learning rate for the Adam optimizer
             device: Torch device to run computation on
+            lr_final: If given, the learning rate decays exponentially from lr to
+                lr_final over the epochs (large early steps, settling late)
+            keep_best: Return the lowest-loss parameters seen during optimization
+                instead of the last ones, so more epochs can never make the result worse
         """
         self.epochs = epochs
         self.lr = lr
         self.device = torch.device(device)
+        self.lr_final = lr_final
+        self.keep_best = keep_best
 
     @staticmethod
     def _designated_parameters(
@@ -79,6 +92,15 @@ class GradientOptimization:
 
         optimizer = torch.optim.Adam(lattice.parameters(), lr=self.lr)
 
+        scheduler = None
+        if self.lr_final is not None:
+            # per-epoch factor so the last step runs at lr_final
+            gamma = (self.lr_final / self.lr) ** (1.0 / max(self.epochs - 1, 1))
+            scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma=gamma)
+
+        best_loss = float("inf")
+        best_state: dict | None = None
+
         loss_history: dict[str, list[float]] = {
             name: [] for name in ("loss", *BEAM_OBSERVABLES)
         }
@@ -103,8 +125,24 @@ class GradientOptimization:
                 for attr, param in params.items():
                     value_history[element][attr].append(param.detach().cpu().tolist())
 
+            # loss belongs to the parameters *before* this step
+            if self.keep_best and loss.item() < best_loss:
+                best_loss = loss.item()
+                best_state = copy.deepcopy(lattice.state_dict())
+
             optimizer.step()
             if projection is not None:
                 projection(lattice)
+            if scheduler is not None:
+                scheduler.step()
+
+        if self.keep_best and best_state is not None:
+            # the parameters after the last step have not been scored yet
+            with torch.no_grad():
+                out = lattice.track(beam)
+                observed = torch.stack([getattr(out, name) for name in BEAM_OBSERVABLES])
+                final_loss = F.mse_loss(observed, torch.zeros_like(observed)).item()
+            if final_loss > best_loss:
+                lattice.load_state_dict(best_state)
 
         return lattice, loss_history, value_history
