@@ -9,6 +9,7 @@ Dev notes:
 
 from __future__ import annotations
 
+import ast
 import numpy as np
 import torch
 import torch.nn as nn
@@ -20,11 +21,11 @@ from latgen.ga.genes import Element
 
 
 FIXED_QUAD_LENGTH = 0.05    # m
-FIXED_DIPOLE_LENGTH = 0.10  # m
+FIXED_DIPOLE_LENGTH = 0.0010  # m
 FIXED_DIPOLE_K1 = 0.0 # 1/m^2
 
 # TODO: make these a constraint in LatgenGenomeConfig
-MAX_MAGNET_GRAD = 250 # T/m, realistically the strongest magnet out there
+MAX_MAGNET_GRAD = 50 # T/m, realistically the strongest magnet out there
 MAX_DIPOLE_BEND = 0.35 # rad ~ 20 degrees
 
 
@@ -154,7 +155,7 @@ def convert_genome_to_randomized_lattice(
             ele = cheetah.Quadrupole(
                 name=f"ele_{i}_Quad",
                 length=torch.tensor(FIXED_QUAD_LENGTH),
-                metadata={"max_k1": MAX_MAGNET_GRAD / Brho_ref,}, 
+                metadata={"max_k1": MAX_MAGNET_GRAD,}, 
             )
             _randomize_quadrupole(ele, rng)
 
@@ -176,3 +177,91 @@ def convert_genome_to_randomized_lattice(
         elements.append(ele)
 
     return cheetah.Segment(elements), genome
+
+
+@torch.no_grad()
+def apply_element_settings(lattice: cheetah.Segment, settings: dict) -> cheetah.Segment:
+    """Write saved parameter values onto a lattice (in place).
+
+    settings: {element name: {param name: value}}, as stored per element column by
+        LatgenXoptGeneticAlgorithm.evaluate_genome. Values may be dicts or their string
+        form (what comes back from Xopt's data.csv). Missing/NaN entries are skipped.
+    """
+    for ele in lattice.elements:
+        params = settings.get(ele.name)
+        if isinstance(params, str):
+            params = ast.literal_eval(params)
+        if not isinstance(params, dict):
+            continue
+
+        for param_name, value in params.items():
+            getattr(ele, param_name).fill_(float(value))
+
+    return lattice
+
+
+@torch.no_grad()
+def project_to_constraints(
+    lattice: cheetah.Segment,
+    max_lattice_length: float,
+    min_lattice_length: float = 0.0,
+) -> None:
+    """Clamp a lattice's optimizable parameters back into their physical bounds (in place).
+
+    Meant to be called after every gradient step so the inner optimizer
+    cannot leave the space that convert_genome_to_randomized_lattice() samples from.
+
+    Dev notes:
+        Drift
+         - lengths are clamped to >= 0.
+         - if the total drift length exceeds (max_lattice_length - fixed length),
+           all drifts are scaled down proportionally.
+         - if it falls short of (min_lattice_length - fixed length), all drifts are scaled
+           up proportionally (split evenly if they are all zero).
+           min_lattice_length == max_lattice_length pins the lattice end point.
+         - a genome without drifts cannot be stretched; it stays short of min_lattice_length
+           (LatgenGenomeConfig.xopt_constraints marks it infeasible for the GA).
+        Quadrupole
+         - |k1| <= metadata["max_k1"] (sign is free so the optimizer can pick focusing/defocusing)
+        Dipole
+         - |angle| <= metadata["max_angle"]
+    """
+    drifts = []
+    fixed_length = 0.0
+
+    for ele in lattice.elements:
+        if isinstance(ele, cheetah.Drift):
+            ele.length.clamp_(min=0.0)
+            drifts.append(ele)
+            continue
+
+        fixed_length += ele.length.item()
+
+        if isinstance(ele, cheetah.Quadrupole) and "max_k1" in ele.metadata:
+            max_k1 = ele.metadata["max_k1"]
+            ele.k1.clamp_(min=-max_k1, max=max_k1)
+
+        elif isinstance(ele, cheetah.Dipole) and "max_angle" in ele.metadata:
+            max_angle = ele.metadata["max_angle"]
+            ele.angle.clamp_(min=-max_angle, max=max_angle)
+
+    drift_budget = max(max_lattice_length - fixed_length, 0.0)
+    min_drift = min(max(min_lattice_length - fixed_length, 0.0), drift_budget)
+    total_drift = sum(d.length.item() for d in drifts)
+
+    if not drifts:
+        return
+
+    if total_drift > drift_budget:
+        scale = drift_budget / total_drift
+        for d in drifts:
+            d.length.mul_(scale)
+
+    elif total_drift < min_drift:
+        if total_drift > 0.0:
+            scale = min_drift / total_drift
+            for d in drifts:
+                d.length.mul_(scale)
+        else:
+            for d in drifts:
+                d.length.fill_(min_drift / len(drifts))
