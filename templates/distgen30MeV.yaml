@@ -10,13 +10,6 @@ start:
   type: time
   tstart: {value: 0.0, units: s}
 
-# beam kinetic energy
-KE_dist:
-  type: gaussian
-  avg_KE: {value: 30.0, units: MeV}
-  sigma_KE: {value: 15.0, units: keV}
-  n_sigma_cutoff: 3
-
 # transverse distribution (off-centered)
 x_dist:
   type: gaussian
@@ -35,6 +28,11 @@ z_dist:
   type: gaussian
   sigma_z: {value: 100.0, units: um}
   n_sigma_cutoff: 3.0
+
+pz_dist:
+  type: uniform
+  avg_pz: {value: 30.0, units: MeV/c}
+  sigma_pz: {value: 15.0, units: keV/c}
 
 # Transverse X distribution (emittance_n = sigma_x * sigma_px = 5 um rad)
 px_dist:
