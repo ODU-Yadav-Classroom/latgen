@@ -1,11 +1,17 @@
 """script to test the number of optim runs that are required for consistent lattice evaluations.
-    Making sure that the evaluate_genome() is evaluating correctly.
-    Note that every time evaluate_genome() is called the lattice re-initializes to new random values.
-
-tested genomes:
-- all drift
-- FODO 
-- one quad
+    
+    What it checks: 
+     - For each genome and epoch count, it runs --num-trials evaluations of the same genome,
+        each from a different random starting lattice (seeded by trial number). 
+     - It then checks whether the optimized beam observables agree across those trials: mu_x, sigma_x, mu_y and sigma_y.
+     - The tolerance is in orders of magnitude. The default of 1 means the worst trial is within 10× of the best.
+     - The reported epoch count must hold for longer runs too. The "converged from epochs = N" line is the smallest 
+        N where every genome and every observable is within tolerance, and stays within it at every larger epoch count you swept.
+    
+    Tested genomes:
+    - all drift
+    - FODO 
+    - one quad
 """
 
 import numpy as np
@@ -111,6 +117,15 @@ def summary_table(df: pd.DataFrame, spread: pd.DataFrame) -> pd.DataFrame:
     return table.reset_index()
 
 
+def converged_epochs(spread: pd.DataFrame, tol: float) -> int | None:
+    """ *ai scripted*
+    Smallest epoch count from which every genome/observable stays within tol decades."""
+    ok = (spread < tol).all(axis=1).groupby("epochs").all().sort_index()
+    bad = ok.index[~ok]
+    stable = ok.index[ok.index > bad.max()] if len(bad) else ok.index
+    return int(stable[0]) if len(stable) else None
+
+
 def plot_convergence(df: pd.DataFrame, spread: pd.DataFrame, tol: float, path: Path):
     """ *ai scripted*
     """
@@ -172,5 +187,16 @@ if __name__ == "__main__":
     summary.to_csv(out / "convergence.csv", index=False)
     plot_convergence(results, spread, args.tol, out / "convergence.png")
 
-    print(summary.to_string(index=False))
-    print(f"Wrote optim_values.csv, lattice_settings.csv, convergence.csv, convergence.png to {out}")
+
+    # record log file with results
+    log = "\n".join([
+        f"lr={args.lr}  num_trials={args.num_trials}  min_drift_length={args.min_drift_length}  "
+        f"max_lattice_length={args.max_lattice_length}  epochs={args.epochs}",
+        f"spread across {args.num_trials} trials (decades, log10(max/min)):",
+        summary.to_string(index=False),
+        f"converged (< {args.tol} decades) from epochs = {converged_epochs(spread, args.tol)}",
+    ])
+    (out / "convergence.log").write_text(log + "\n")
+
+    print(log)
+    print(f"Wrote optim_values.csv, lattice_settings.csv, convergence.csv, convergence.png, convergence.log to {out}")
