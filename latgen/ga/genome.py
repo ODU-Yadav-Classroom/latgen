@@ -37,6 +37,7 @@ class LatgenGenomeConfig:
         input_beam: ParticleBeam,
         lattice_seed: int | None = 0,
         min_lattice_length: float = 0.0,
+        min_drift_length: float = 0.0,
     ):
         """Constructor for LatgenGenomeConfig
 
@@ -51,6 +52,8 @@ class LatgenGenomeConfig:
             min_lattice_length: Minimum total lattice length (m). Drifts are stretched to
                 reach it; genomes that cannot (too few drifts) are infeasible for the GA.
                 Set equal to max_lattice_length to pin the lattice end point.
+            min_drift_length: Minimum length of every drift (m), ie: room for flanges,
+                bellows and diagnostics between magnets. Kept during optimization.
         """
         if not 0.0 <= min_lattice_length <= max_lattice_length:
             raise ValueError("Need 0 <= min_lattice_length <= max_lattice_length.")
@@ -59,6 +62,7 @@ class LatgenGenomeConfig:
         self.allowed_genes = allowed_genes
         self.max_lattice_length = max_lattice_length
         self.min_lattice_length = min_lattice_length
+        self.min_drift_length = min_drift_length
         self.input_beam = input_beam
         self.lattice_seed = lattice_seed
 
@@ -153,7 +157,8 @@ class LatgenGenomeConfig:
         """seed: overrides the per-genome seed (see genome_seed) when given."""
         if seed is None:
             seed = self.genome_seed(genome)
-        lattice, _ = convert_genome_to_randomized_lattice(genome, self.max_lattice_length, self.gamma_ref, seed=seed)
+        lattice, _ = convert_genome_to_randomized_lattice(
+            genome, self.max_lattice_length, self.gamma_ref, seed=seed, min_drift_length=self.min_drift_length)
         # start the optimizer inside the length bounds (stretches drifts up to min_lattice_length)
         self.constraint_projection(lattice)
         return lattice

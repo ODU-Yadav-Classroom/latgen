@@ -32,8 +32,8 @@ MAX_DIPOLE_BEND = 0.35 # rad ~ 20 degrees
 def _randomize_drift(ele: cheetah.Drift, rng: np.random.Generator):
     if not "max_length" in ele.metadata:
         raise ValueError("Key 'max_length' is required in drift metadata.")
-    
-    rand_length = rng.uniform(low=0.0, high=ele.metadata["max_length"])
+
+    rand_length = rng.uniform(low=ele.metadata.get("min_length", 0.0), high=ele.metadata["max_length"])
     ele.length = nn.Parameter(torch.tensor(rand_length))
 
     return ele
@@ -60,18 +60,19 @@ def _randomize_dipole(ele: cheetah.Dipole, rng: np.random.Generator):
     return ele
 
 
-def _fixed_lattice_length(genome: Sequence[float], max_lattice_length: float):
+def _fixed_lattice_length(genome: Sequence[float], max_lattice_length: float, min_drift_length: float = 0.0):
+    # minimum drift lengths are reserved like fixed-length elements
     fixed_length = sum(
         FIXED_QUAD_LENGTH if gene == Element.Q
         else FIXED_DIPOLE_LENGTH if gene == Element.B
-        else 0.0
+        else min_drift_length
         for gene in genome
     )
 
     if fixed_length > max_lattice_length:
         raise ValueError(
             f"Genome requires {fixed_length:.3f} m of fixed-length "
-            f"elements, but max_lattice_length is "
+            f"elements and minimum drifts, but max_lattice_length is "
             f"{max_lattice_length:.3f} m."
         )
 
@@ -89,13 +90,16 @@ def convert_genome_to_randomized_lattice(
     gamma_ref: float,
     *,
     seed: int | None=None,
+    min_drift_length: float = 0.0,
 ) -> tuple[cheetah.Segment, Sequence[float]]:
     """Convert a genome of D/Q/B genes into a Cheetah lattice.
 
     Dev notes:
-        Drift 
+        Drift
          - lengths are randomized but constrained to (maximum lattice length) - (total fixed length).
-         - when maximum lattice length is reached, drifts that come after will have zero length.
+         - every drift is at least min_drift_length (room for flanges, bellows, diagnostics);
+           that length is reserved up front for each drift.
+         - when maximum lattice length is reached, drifts that come after will have min_drift_length.
         Quadrupole 
          - lengths are fixed. 
          - k1 is restricted to MAX_MAGNET_GRAD / reference rigidity
@@ -114,6 +118,8 @@ def convert_genome_to_randomized_lattice(
         maximum possible lattice length
     gamma_ref: float
         reference gamma for dipole bend
+    min_drift_length: float
+        minimum length of every drift (m)
 
     Returns
     ------
@@ -128,9 +134,9 @@ def convert_genome_to_randomized_lattice(
     rng = np.random.default_rng(seed)
 
     # check that the fixed-length elements can fit.
-    fixed_length = _fixed_lattice_length(genome, max_lattice_length)
+    fixed_length = _fixed_lattice_length(genome, max_lattice_length, min_drift_length)
 
-    # remaining length available to the current/future drift element
+    # remaining length available to the current/future drift element (beyond their minimum)
     remaining_fixed_length = max_lattice_length - fixed_length
 
     elements: Sequence[cheetah.Element] = []
@@ -143,11 +149,12 @@ def convert_genome_to_randomized_lattice(
             ele = cheetah.Drift(
                 name=f"ele_{i}_Drift",
                 length=torch.tensor(0.0),
-                metadata={"max_length": remaining_fixed_length,}, 
+                metadata={"max_length": min_drift_length + remaining_fixed_length,
+                          "min_length": min_drift_length,},
             )
             _randomize_drift(ele, rng)
 
-            remaining_fixed_length -= ele.length.item()
+            remaining_fixed_length -= ele.length.item() - min_drift_length
 
         # === cheetah quad element ===
         elif gene == Element.Q:
@@ -213,11 +220,12 @@ def project_to_constraints(
 
     Dev notes:
         Drift
-         - lengths are clamped to >= 0.
+         - lengths are clamped to >= metadata["min_length"] (0 if absent).
          - if the total drift length exceeds (max_lattice_length - fixed length),
            all drifts are scaled down proportionally.
          - if it falls short of (min_lattice_length - fixed length), all drifts are scaled
-           up proportionally (split evenly if they are all zero).
+           up proportionally (split evenly if they are all at their minimum).
+         - scaling only acts on the length above each drift's minimum.
            min_lattice_length == max_lattice_length pins the lattice end point.
          - a genome without drifts cannot be stretched; it stays short of min_lattice_length
            (LatgenGenomeConfig.xopt_constraints marks it infeasible for the GA).
@@ -231,7 +239,7 @@ def project_to_constraints(
 
     for ele in lattice.elements:
         if isinstance(ele, cheetah.Drift):
-            ele.length.clamp_(min=0.0)
+            ele.length.clamp_(min=ele.metadata.get("min_length", 0.0))
             drifts.append(ele)
             continue
 
@@ -245,23 +253,27 @@ def project_to_constraints(
             max_angle = ele.metadata["max_angle"]
             ele.angle.clamp_(min=-max_angle, max=max_angle)
 
+    # the minimum drift lengths are reserved like fixed lengths; only the excess is scaled
+    min_lengths = [d.metadata.get("min_length", 0.0) for d in drifts]
+    fixed_length += sum(min_lengths)
+
     drift_budget = max(max_lattice_length - fixed_length, 0.0)
     min_drift = min(max(min_lattice_length - fixed_length, 0.0), drift_budget)
-    total_drift = sum(d.length.item() for d in drifts)
+    total_drift = sum(d.length.item() - m for d, m in zip(drifts, min_lengths))
 
     if not drifts:
         return
 
     if total_drift > drift_budget:
         scale = drift_budget / total_drift
-        for d in drifts:
-            d.length.mul_(scale)
+        for d, m in zip(drifts, min_lengths):
+            d.length.sub_(m).mul_(scale).add_(m)
 
     elif total_drift < min_drift:
         if total_drift > 0.0:
             scale = min_drift / total_drift
-            for d in drifts:
-                d.length.mul_(scale)
+            for d, m in zip(drifts, min_lengths):
+                d.length.sub_(m).mul_(scale).add_(m)
         else:
-            for d in drifts:
-                d.length.fill_(min_drift / len(drifts))
+            for d, m in zip(drifts, min_lengths):
+                d.length.fill_(m + min_drift / len(drifts))

@@ -1,0 +1,176 @@
+"""script to test the number of optim runs that are required for consistent lattice evaluations.
+    Making sure that the evaluate_genome() is evaluating correctly.
+    Note that every time evaluate_genome() is called the lattice re-initializes to new random values.
+
+tested genomes:
+- all drift
+- FODO 
+- one quad
+"""
+
+import numpy as np
+import pandas as pd
+import cheetah
+import torch
+import matplotlib.pyplot as plt
+from pathlib import Path
+from distgen import Generator
+
+from latgen.ga.xopt import LatgenXoptGeneticAlgorithm
+from latgen.ga.genome import LatgenGenomeConfig
+from latgen.ga.genes import Element
+from latgen.optim.gradient import GradientOptimization, BEAM_OBSERVABLES
+
+
+GENOME_LENGTH = 5
+TEST_GENOMES = {
+        "all_drift": [Element.D for _ in range(GENOME_LENGTH)],
+        "one_quad":  [Element.Q if i==2 else Element.D for i in range(GENOME_LENGTH)],
+        "fodo":      [Element.Q if i==1 or i==3 else Element.D for i in range(GENOME_LENGTH)],
+    }
+DISTGEN_PATH = Path(__file__).resolve().parents[1] / "templates" / "distgen30MeV.yaml"
+COLORS = ["#2a78d6", "#eb6834", "#1baf7a"]
+
+
+def _input_beam(input_path: str) -> cheetah.ParticleBeam:
+    gen = Generator(str(input_path))
+    gen.run()
+    pg = gen.particles
+
+    beam = cheetah.ParticleBeam.from_openpmd_particlegroup(
+        pg,
+        energy=torch.tensor(pg["mean_energy"], dtype=torch.float32),
+        dtype=torch.float32,
+    )
+
+    return beam
+
+
+def evaluate_test_genomes(
+        test_beam: cheetah.ParticleBeam,
+        test_genomes: dict[str, list],
+        max_lattice_length: float,
+        min_drift_length: float,
+        optim_epochs: list[int],
+        num_trials: int,
+        lr: float,
+        ):
+    
+    # config settings for genome
+    genome_config = LatgenGenomeConfig(
+        genome_length=GENOME_LENGTH, # default, later overridden
+        allowed_genes=[Element.D, Element.B, Element.Q],
+        max_lattice_length=max_lattice_length,
+        input_beam=test_beam,
+        min_drift_length=min_drift_length,
+    )
+
+    rows, settings = [], []
+    for epochs in optim_epochs:
+        # config settings for gradient optim
+        optim = GradientOptimization(epochs=epochs, lr=lr)
+        for name, g in test_genomes.items():
+            # update genome length
+            genome_config.genome_length = len(g)
+            # run evaluator
+            inputs = dict(zip(genome_config.variable_names, g))
+            for trial in range(num_trials):
+                # seed per trial: random start that is reproducible, and the same for every epoch count
+                genome_config.lattice_seed = trial
+                initial = genome_config.to_randomized_lattice(g)  # same lattice evaluate_genome starts from
+                out = LatgenXoptGeneticAlgorithm.evaluate_genome(
+                    inputs, genome_config, test_beam, optim)
+                rows.append({"name": name, "epochs": epochs, "trial": trial,
+                            **{k: out[k] for k in BEAM_OBSERVABLES},
+                            "lattice_length": out["lattice_length"]})
+                for ele in initial.elements:
+                    for param, p in ele.named_parameters(recurse=False):
+                        settings.append({"name": name, "epochs": epochs, "trial": trial,
+                                         "element": ele.name, "param": param,
+                                         "initial": p.item(), "final": out[ele.name][param]})
+
+    return pd.DataFrame(rows), pd.DataFrame(settings)
+
+
+def convergence(df: pd.DataFrame) -> pd.DataFrame:
+    """Order of mag of values spanned across trials, per genome and epoch count."""
+    logs = np.log10(df[list(BEAM_OBSERVABLES)].clip(lower=1e-12))
+    g = logs.groupby([df["name"], df["epochs"]], sort=False)
+    return g.max() - g.min()
+
+
+def summary_table(df: pd.DataFrame, spread: pd.DataFrame) -> pd.DataFrame:
+    """ *ai scripted*
+    One row per genome/epochs: median |value| (m) and spread (decades) side by side per observable."""
+    med = df.groupby(["name", "epochs"], sort=False)[list(BEAM_OBSERVABLES)].median()
+    table = pd.DataFrame(index=med.index)
+    for obs in BEAM_OBSERVABLES:
+        table[f"{obs} median [m]"] = med[obs].map("{:.3e}".format)
+        table[f"{obs} spread [dec]"] = spread[obs].map("{:.2f}".format)
+    table["max spread [dec]"] = spread.max(axis=1).map("{:.2f}".format)
+    return table.reset_index()
+
+
+def plot_convergence(df: pd.DataFrame, spread: pd.DataFrame, tol: float, path: Path):
+    """ *ai scripted*
+    """
+    fig, axes = plt.subplots(2, len(BEAM_OBSERVABLES), figsize=(14, 6), sharex=True, sharey="row")
+    for color, name in zip(COLORS, df["name"].unique()):
+        stats = df[df["name"] == name].groupby("epochs")[list(BEAM_OBSERVABLES)]
+        lo, med, hi = stats.min(), stats.median(), stats.max()
+        for j, obs in enumerate(BEAM_OBSERVABLES):
+            axes[0, j].plot(med.index, med[obs], color=color, lw=2, marker="o", ms=4, label=name)
+            axes[0, j].fill_between(med.index, lo[obs], hi[obs], color=color, alpha=0.15, lw=0)
+            axes[1, j].plot(spread.loc[name].index, spread.loc[name][obs], color=color, lw=2, marker="o", ms=4)
+    for j, obs in enumerate(BEAM_OBSERVABLES):
+        axes[0, j].set(title=obs, yscale="log")
+        axes[0, j].set_xscale("symlog", linthresh=1)  # log axis that still shows epochs=0
+        axes[1, j].axhline(tol, color="0.5", ls="--", lw=1)
+        axes[1, j].set(xlabel="epochs")
+    axes[0, 0].set_ylabel("|value| (m): median, min-max band")
+    axes[1, 0].set_ylabel("spread across trials (decades)")
+    axes[0, 0].legend(frameon=False)
+    for ax in axes.flat:
+        ax.grid(alpha=0.3, lw=0.5)
+        ax.spines[["top", "right"]].set_visible(False)
+    fig.tight_layout()
+    fig.savefig(path, dpi=150)
+
+
+if __name__ == "__main__":
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--out", default=".", help="path to output results")
+    ap.add_argument("--distgen", default=DISTGEN_PATH, help="path to distgen input file")
+    ap.add_argument("--epochs", type=int, nargs="+", default=[10, 30, 100, 300, 1000, 3000],
+                    help="epoch counts to sweep the optimizer over")
+    ap.add_argument("--lr", type=float, default=1e-3, help="optimizer learning rate")
+    ap.add_argument("--num-trials", type=int, default=20, help="number of evaluations for each genome")
+    ap.add_argument("--max-lattice-length", type=float, default=10.0, help="maximum allowed lattice length")
+    ap.add_argument("--min-drift-length", type=float, default=0.05, help="minimum length of every drift (m)")
+    ap.add_argument("--tol", type=float, default=1.0, help="max spread across trials (decades) to count as converged")
+    args = ap.parse_args()
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    beam = _input_beam(args.distgen)
+    results, settings = evaluate_test_genomes(
+        beam,
+        TEST_GENOMES,
+        args.max_lattice_length,
+        args.min_drift_length,
+        args.epochs,
+        args.num_trials,
+        args.lr,
+    )
+    results.to_csv(out / "optim_values.csv", index=False, float_format="%.4e")
+    settings.to_csv(out / "lattice_settings.csv", index=False, float_format="%.4e")
+
+    spread = convergence(results)
+    summary = summary_table(results, spread)
+    summary.to_csv(out / "convergence.csv", index=False)
+    plot_convergence(results, spread, args.tol, out / "convergence.png")
+
+    print(summary.to_string(index=False))
+    print(f"Wrote optim_values.csv, lattice_settings.csv, convergence.csv, convergence.png to {out}")
