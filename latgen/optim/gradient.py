@@ -14,6 +14,26 @@ import torch.nn.functional as F
 
 # Beam properties driven towards zero at the end of the lattice
 BEAM_OBSERVABLES = ("mu_x", "sigma_x", "mu_y", "sigma_y")
+# entrance beam size each observable is measured in (see loss_scale)
+_LOSS_SCALE_BY = {"mu_x": "sigma_x", "sigma_x": "sigma_x", "mu_y": "sigma_y", "sigma_y": "sigma_y"}
+
+
+def loss_scale(beam: cheetah.Beam) -> torch.Tensor:
+    """Per-observable normalization: each plane's entrance beam size.
+
+    Without it the loss is dominated by whichever observable is numerically largest
+    (ie: a centroid kicked off axis), and the others barely steer the optimizer.
+    The entrance size is used for the centroids too, since their entrance value may be 0.
+    """
+    with torch.no_grad():
+        return torch.stack([getattr(beam, _LOSS_SCALE_BY[name]) for name in BEAM_OBSERVABLES])
+
+
+def beam_loss(outgoing: cheetah.Beam, scale: torch.Tensor) -> torch.Tensor:
+    """Mean square of the exit observables, each in units of loss_scale()
+    (so 1.0 = an exit beam as large as the entrance beam)."""
+    observed = torch.stack([getattr(outgoing, name) for name in BEAM_OBSERVABLES])
+    return F.mse_loss(observed / scale, torch.zeros_like(observed))
 
 
 # TODO: This only optimizes spot size and offset; this needs to be more general soon
@@ -70,6 +90,9 @@ class GradientOptimization:
     ) -> tuple[cheetah.Segment, dict, dict]:
         """Optimize an arbitrary cheetah segment to minimize spot size and offset
 
+        The loss is the mean square of the exit observables, each in units of the entrance
+        beam size of its plane (so 1.0 = an exit beam as large as the entrance beam).
+
         Args:
             lattice: The cheetah segment subject to optimization
             beam: Beam to optimize the lattice for
@@ -86,6 +109,7 @@ class GradientOptimization:
         lattice = copy.deepcopy(lattice).to(self.device)
         beam = beam.to(self.device)
 
+        scale = loss_scale(beam)
         designated = self._designated_parameters(lattice)
         if not designated:
             raise ValueError("Lattice contains no parameters to optimize")
@@ -115,7 +139,7 @@ class GradientOptimization:
             out = lattice.track(beam)
             observed = torch.stack([getattr(out, name) for name in BEAM_OBSERVABLES])
 
-            loss = F.mse_loss(observed, torch.zeros_like(observed))
+            loss = beam_loss(out, scale)
             loss.backward()
 
             loss_history["loss"].append(loss.item())
@@ -140,8 +164,7 @@ class GradientOptimization:
             # the parameters after the last step have not been scored yet
             with torch.no_grad():
                 out = lattice.track(beam)
-                observed = torch.stack([getattr(out, name) for name in BEAM_OBSERVABLES])
-                final_loss = F.mse_loss(observed, torch.zeros_like(observed)).item()
+                final_loss = beam_loss(out, scale).item()
             if final_loss > best_loss:
                 lattice.load_state_dict(best_state)
 

@@ -35,18 +35,21 @@ import pandas as pd
 from latgen.ga.genes import Element
 from latgen.ga.genome import LatgenGenomeConfig
 from latgen.ga.lattice import (
+    FIXED_CORRECTOR_LENGTH,
     FIXED_DIPOLE_LENGTH,
     FIXED_QUAD_LENGTH,
     apply_element_settings,
+    lattice_genes,
 )
 from latgen.ga.xopt import non_dominated_mask
 
-GENE_LABELS: dict[float, str] = {Element.D: "D", Element.Q: "Q", Element.B: "B"}
+GENE_LABELS: dict[float, str] = {Element.D: "D", Element.Q: "Q", Element.B: "B", Element.C: "C"}
 BEAM_COLUMNS = ("mu_x", "sigma_x", "mu_y", "sigma_y", "spot_size", "centroid")
 FIXED_LENGTHS: dict[float, float] = {
     Element.D: 0.0,
     Element.Q: FIXED_QUAD_LENGTH,
     Element.B: FIXED_DIPOLE_LENGTH,
+    Element.C: FIXED_CORRECTOR_LENGTH,
 }
 
 
@@ -137,11 +140,27 @@ class GARun:
     def objective_names(self) -> list[str]:
         return list(self.vocs["objectives"])
 
+    @property
+    def constraints(self) -> dict[str, tuple[str, float]]:
+        """VOCS constraints as {name: ("GREATER_THAN" | "LESS_THAN", value)}.
+
+        Xopt saves them as {"type": "GreaterThanConstraint", "value": ...}; older vocs.txt
+        files (and the VOCS input) use ["GREATER_THAN", value].
+        """
+        parsed = {}
+        for name, spec in self.vocs.get("constraints", {}).items():
+            if isinstance(spec, dict):
+                op = "GREATER_THAN" if spec["type"] == "GreaterThanConstraint" else "LESS_THAN"
+                parsed[name] = (op, float(spec["value"]))
+            else:
+                parsed[name] = (spec[0], float(spec[1]))
+        return parsed
+
     def feasible(self, df: pd.DataFrame) -> pd.Series:
         """Rows that evaluated without error and satisfy every VOCS constraint
         (ie: lattice_length >= min_lattice_length)."""
         mask = ~df["xopt_error"].astype(bool)
-        for name, (op, value) in self.vocs.get("constraints", {}).items():
+        for name, (op, value) in self.constraints.items():
             mask &= df[name] >= value if op == "GREATER_THAN" else df[name] <= value
         return mask
 
@@ -223,7 +242,7 @@ def pareto_table(
 
 def _total_length(genome: Sequence[float], row: pd.Series) -> float:
     total = 0.0
-    for i, gene in enumerate(genome):
+    for i, gene in enumerate(lattice_genes(genome)):
         total += FIXED_LENGTHS.get(gene, 0.0)
         drift = row.get(f"ele_{i}_Drift")
         if gene == Element.D and isinstance(drift, (str, dict)):

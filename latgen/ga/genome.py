@@ -6,10 +6,19 @@ from typing import Callable, Sequence, Any
 from cheetah import ParticleBeam, Segment
 from pydantic import model_validator
 
-from latgen.ga.lattice import convert_genome_to_randomized_lattice, project_to_constraints
+from latgen.ga.lattice import (
+    FIXED_CORRECTOR_LENGTH,
+    FIXED_DIPOLE_LENGTH,
+    FIXED_QUAD_LENGTH,
+    MIN_DRIFT_LENGTH,
+    convert_genome_to_randomized_lattice,
+    project_to_constraints,
+)
+from latgen.ga.genes import Element
 
 M_E_EV = 0.51099895e6 # mass of electron (eV)
 LENGTH_TOLERANCE = 1e-4 # m, slack on min_lattice_length for float32 rounding
+BEAM_SIZE_TOLERANCE = 1e-2 # relative slack on max_beam_size (the optimizer enforces it by a penalty)
 
 class LatgenGenomeConfig:
     """This is a configuration class 
@@ -37,23 +46,51 @@ class LatgenGenomeConfig:
         input_beam: ParticleBeam,
         lattice_seed: int | None = 0,
         min_lattice_length: float = 0.0,
+        min_drift_length: float = MIN_DRIFT_LENGTH,
+        max_beam_size: float | None = None,
     ):
         """Constructor for LatgenGenomeConfig
 
         Args:
             genome_length: Number of genes (elements) per genome
-            allowed_genes: Gene IDs that may appear in a genome (see latgen.ga.genes)
+            allowed_genes: Gene IDs that may appear in a genome (see latgen.ga.genes).
+                Not Element.D: a drift is placed after every element automatically.
             max_lattice_length: Maximum total lattice length (m)
             input_beam: Beam tracked through every lattice
             lattice_seed: Base seed for initial element values. The same genome always
                 starts from the same initial values, so its fitness is not noise.
                 None gives a fresh random start on every evaluation.
             min_lattice_length: Minimum total lattice length (m). Drifts are stretched to
-                reach it; genomes that cannot (too few drifts) are infeasible for the GA.
+                reach it (every element is followed by a drift).
                 Set equal to max_lattice_length to pin the lattice end point.
+            min_drift_length: Minimum length of every drift (m), ie: room between magnets.
+            max_beam_size: Limit (m) on the rms beam distance from the axis, sqrt(mu^2 + sigma^2),
+                at every element exit, ie: what fits through the magnet apertures. None for no limit.
+                Without one, the smallest exit spot comes from blowing the beam up inside the
+                lattice and refocusing it.
         """
         if not 0.0 <= min_lattice_length <= max_lattice_length:
             raise ValueError("Need 0 <= min_lattice_length <= max_lattice_length.")
+        if min_drift_length < 0.0:
+            raise ValueError("Need min_drift_length >= 0.")
+        if max_beam_size is not None and max_beam_size <= 0.0:
+            raise ValueError("Need max_beam_size > 0 (or None for no limit).")
+
+        # every genome must fit, including the longest one (all of the longest element)
+        element_lengths = {
+            Element.Q: FIXED_QUAD_LENGTH,
+            Element.B: FIXED_DIPOLE_LENGTH,
+            Element.C: FIXED_CORRECTOR_LENGTH,
+        }
+        longest_genome = genome_length * (
+            max(element_lengths.get(g, 0.0) for g in allowed_genes) + min_drift_length
+        )
+        if longest_genome > max_lattice_length:
+            raise ValueError(
+                f"A genome of {genome_length} elements can need {longest_genome:.3f} m "
+                f"(min_drift_length={min_drift_length} m after each), "
+                f"but max_lattice_length is {max_lattice_length:.3f} m."
+            )
 
         self.genome_length = genome_length
         self.allowed_genes = allowed_genes
@@ -61,6 +98,8 @@ class LatgenGenomeConfig:
         self.min_lattice_length = min_lattice_length
         self.input_beam = input_beam
         self.lattice_seed = lattice_seed
+        self.min_drift_length = min_drift_length
+        self.max_beam_size = max_beam_size
 
         # ParticleBeam.energy is the total (not kinetic) energy in eV
         self.gamma_ref = input_beam.energy.item() / M_E_EV
@@ -101,21 +140,28 @@ class LatgenGenomeConfig:
         return [self.decode_gene(inputs[name]) for name in self.variable_names]
 
 
-    def genome_seed(self, genome: Sequence[float]) -> int | None:
-        """Deterministic seed for a genome's initial element values."""
+    def genome_seed(self, genome: Sequence[float], restart: int = 0) -> int | None:
+        """Deterministic seed for a genome's initial element values.
+        restart > 0 gives independent seeds for further starting points of the same genome."""
         if self.lattice_seed is None:
             return None
         gene_idx = [list(self.allowed_genes).index(gene) for gene in genome]
-        return int(np.random.SeedSequence([self.lattice_seed, *gene_idx]).generate_state(1)[0])
+        spawn_key = (restart,) if restart else ()
+        seq = np.random.SeedSequence([self.lattice_seed, *gene_idx], spawn_key=spawn_key)
+        return int(seq.generate_state(1)[0])
 
 
     @property
     def xopt_constraints(self) -> dict[str, list]:
-        """Xopt constraint on the evaluated `lattice_length` output (empty if no minimum).
+        """Xopt constraints on the evaluated `lattice_length` (if there is a minimum) and
+        `max_beam_size` (if there is a limit) outputs.
         The 0.1 mm slack absorbs float32 rounding from rescaling the drifts."""
-        if self.min_lattice_length <= 0.0:
-            return {}
-        return {"lattice_length": ["GREATER_THAN", self.min_lattice_length - LENGTH_TOLERANCE]}
+        constraints = {}
+        if self.min_lattice_length > 0.0:
+            constraints["lattice_length"] = ["GREATER_THAN", self.min_lattice_length - LENGTH_TOLERANCE]
+        if self.max_beam_size is not None:
+            constraints["max_beam_size"] = ["LESS_THAN", self.max_beam_size * (1 + BEAM_SIZE_TOLERANCE)]
+        return constraints
 
 
     @property
@@ -153,7 +199,10 @@ class LatgenGenomeConfig:
         """seed: overrides the per-genome seed (see genome_seed) when given."""
         if seed is None:
             seed = self.genome_seed(genome)
-        lattice, _ = convert_genome_to_randomized_lattice(genome, self.max_lattice_length, self.gamma_ref, seed=seed)
+        lattice, _ = convert_genome_to_randomized_lattice(
+            genome, self.max_lattice_length, self.gamma_ref,
+            seed=seed, min_drift_length=self.min_drift_length,
+        )
         # start the optimizer inside the length bounds (stretches drifts up to min_lattice_length)
         self.constraint_projection(lattice)
         return lattice
