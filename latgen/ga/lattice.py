@@ -180,7 +180,7 @@ def convert_genome_to_randomized_lattice(
     rng = np.random.default_rng(seed)
 
     # check that the fixed-length elements can fit.
-    fixed_length = _fixed_lattice_length(genome, max_lattice_length, min_drift_length)
+    fixed_length = _fixed_lattice_length(genome, max_lattice_length)
 
     genes = lattice_genes(genome)
     n_drifts = genes.count(Element.D)

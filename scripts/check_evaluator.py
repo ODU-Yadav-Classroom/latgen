@@ -8,10 +8,14 @@
      - The reported epoch count must hold for longer runs too. The "converged from epochs = N" line is the smallest 
         N where every genome and every observable is within tolerance, and stays within it at every larger epoch count you swept.
     
-    Tested genomes:
-    - all drift
-    - FODO 
-    - one quad
+    Tested genomes (a drift is placed after every element automatically):
+    - two correctors (C-D-C-D)
+    - FODO (Q-D-Q-D)
+    - double FODO (Q-D-Q-D-Q-D-Q-D)
+    - double FODO + double corrector, one corrector ahead of each FODO cell (C-D-Q-D-Q-D-C-D-Q-D-Q-D)
+
+    --optimizer bounded (default) uses BoundedOptimization, where --epochs are L-BFGS iterations;
+    --optimizer adam uses GradientOptimization, where --epochs are Adam epochs at --lr.
 """
 
 import numpy as np
@@ -26,16 +30,17 @@ from latgen.ga.xopt import LatgenXoptGeneticAlgorithm
 from latgen.ga.genome import LatgenGenomeConfig
 from latgen.ga.genes import Element
 from latgen.optim.gradient import GradientOptimization, BEAM_OBSERVABLES
+from latgen.optim.bounded import BoundedOptimization
 
 
-GENOME_LENGTH = 5
 TEST_GENOMES = {
-        "all_drift": [Element.D for _ in range(GENOME_LENGTH)],
-        "one_quad":  [Element.Q if i==2 else Element.D for i in range(GENOME_LENGTH)],
-        "fodo":      [Element.Q if i==1 or i==3 else Element.D for i in range(GENOME_LENGTH)],
+        "two_corrector":   [Element.C, Element.C],
+        "fodo":            [Element.Q, Element.Q],
+        "double_fodo":     [Element.Q, Element.Q, Element.Q, Element.Q],
+        "double_fodo_2c":  [Element.C, Element.Q, Element.Q, Element.C, Element.Q, Element.Q],
     }
 DISTGEN_PATH = Path(__file__).resolve().parents[1] / "templates" / "distgen30MeV.yaml"
-COLORS = ["#2a78d6", "#eb6834", "#1baf7a"]
+COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]
 
 
 def _input_beam(input_path: str) -> cheetah.ParticleBeam:
@@ -60,21 +65,25 @@ def evaluate_test_genomes(
         optim_epochs: list[int],
         num_trials: int,
         lr: float,
+        optimizer: str = "bounded",
+        max_beam_size: float | None = None,
         ):
     
     # config settings for genome
     genome_config = LatgenGenomeConfig(
-        genome_length=GENOME_LENGTH, # default, later overridden
-        allowed_genes=[Element.D, Element.B, Element.Q],
+        genome_length=max(len(g) for g in test_genomes.values()), # longest genome must fit, later overridden
+        allowed_genes=[Element.Q, Element.B, Element.C],
         max_lattice_length=max_lattice_length,
         input_beam=test_beam,
         min_drift_length=min_drift_length,
+        max_beam_size=max_beam_size,
     )
 
     rows, settings = [], []
     for epochs in optim_epochs:
-        # config settings for gradient optim
-        optim = GradientOptimization(epochs=epochs, lr=lr)
+        # config settings for optim: epochs = L-BFGS iterations (bounded) or Adam epochs (adam)
+        optim = (BoundedOptimization(iterations=epochs) if optimizer == "bounded"
+                 else GradientOptimization(epochs=epochs, lr=lr))
         for name, g in test_genomes.items():
             # update genome length
             genome_config.genome_length = len(g)
@@ -88,7 +97,7 @@ def evaluate_test_genomes(
                     inputs, genome_config, test_beam, optim)
                 rows.append({"name": name, "epochs": epochs, "trial": trial,
                             **{k: out[k] for k in BEAM_OBSERVABLES},
-                            "lattice_length": out["lattice_length"]})
+                            "lattice_length": out["lattice_length"], "max_beam_size": out["max_beam_size"]})
                 for ele in initial.elements:
                     for param, p in ele.named_parameters(recurse=False):
                         settings.append({"name": name, "epochs": epochs, "trial": trial,
@@ -98,9 +107,10 @@ def evaluate_test_genomes(
     return pd.DataFrame(rows), pd.DataFrame(settings)
 
 
-def convergence(df: pd.DataFrame) -> pd.DataFrame:
-    """Order of mag of values spanned across trials, per genome and epoch count."""
-    logs = np.log10(df[list(BEAM_OBSERVABLES)].clip(lower=1e-12))
+def convergence(df: pd.DataFrame, floor: float = 1e-12) -> pd.DataFrame:
+    """Order of mag of values spanned across trials, per genome and epoch count.
+    Values below floor (m) count as equal to it, ie: a centroid at 1e-5 m and 1e-7 m are both ~zero."""
+    logs = np.log10(df[list(BEAM_OBSERVABLES)].clip(lower=floor))
     g = logs.groupby([df["name"], df["epochs"]], sort=False)
     return g.max() - g.min()
 
@@ -159,10 +169,16 @@ if __name__ == "__main__":
     ap.add_argument("--distgen", default=DISTGEN_PATH, help="path to distgen input file")
     ap.add_argument("--epochs", type=int, nargs="+", default=[10, 30, 100, 300, 1000, 3000],
                     help="epoch counts to sweep the optimizer over")
-    ap.add_argument("--lr", type=float, default=1e-3, help="optimizer learning rate")
+    ap.add_argument("--optimizer", choices=("bounded", "adam"), default="bounded",
+                    help="bounded: L-BFGS inside the physical bounds (BoundedOptimization) | adam: GradientOptimization")
+    ap.add_argument("--lr", type=float, default=1e-3, help="learning rate (adam only)")
     ap.add_argument("--num-trials", type=int, default=20, help="number of evaluations for each genome")
     ap.add_argument("--max-lattice-length", type=float, default=10.0, help="maximum allowed lattice length")
     ap.add_argument("--min-drift-length", type=float, default=0.05, help="minimum length of every drift (m)")
+    ap.add_argument("--max-beam-size", type=float, default=5e-3,
+                    help="limit (m) on the rms beam distance from the axis at every element exit; 0 for no limit")
+    ap.add_argument("--floor", type=float, default=1e-6,
+                    help="values below this (m) count as zero when computing the spread across trials")
     ap.add_argument("--tol", type=float, default=1.0, help="max spread across trials (decades) to count as converged")
     args = ap.parse_args()
 
@@ -178,11 +194,13 @@ if __name__ == "__main__":
         args.epochs,
         args.num_trials,
         args.lr,
+        args.optimizer,
+        args.max_beam_size or None,
     )
     results.to_csv(out / "optim_values.csv", index=False, float_format="%.4e")
     settings.to_csv(out / "lattice_settings.csv", index=False, float_format="%.4e")
 
-    spread = convergence(results)
+    spread = convergence(results, args.floor)
     summary = summary_table(results, spread)
     summary.to_csv(out / "convergence.csv", index=False)
     plot_convergence(results, spread, args.tol, out / "convergence.png")
@@ -190,9 +208,9 @@ if __name__ == "__main__":
 
     # record log file with results
     log = "\n".join([
-        f"lr={args.lr}  num_trials={args.num_trials}  min_drift_length={args.min_drift_length}  "
+        f"optimizer={args.optimizer}  lr={args.lr}  max_beam_size={args.max_beam_size}  num_trials={args.num_trials}  min_drift_length={args.min_drift_length}  "
         f"max_lattice_length={args.max_lattice_length}  epochs={args.epochs}",
-        f"spread across {args.num_trials} trials (decades, log10(max/min)):",
+        f"spread across {args.num_trials} trials (decades, log10(max/min), values below floor={args.floor} m count as equal):",
         summary.to_string(index=False),
         f"converged (< {args.tol} decades) from epochs = {converged_epochs(spread, args.tol)}",
     ])
