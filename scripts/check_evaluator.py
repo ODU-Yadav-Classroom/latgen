@@ -16,6 +16,8 @@
 
     --optimizer bounded (default) uses BoundedOptimization, where --epochs are L-BFGS iterations;
     --optimizer adam uses GradientOptimization, where --epochs are Adam epochs at --lr.
+    --restarts N keeps the best of N starting lattices per trial (as the GA does). evaluate_genome does
+    not report which start won, so with N > 1 the 'initial' column of lattice_settings.csv is left empty.
 """
 
 import numpy as np
@@ -67,6 +69,7 @@ def evaluate_test_genomes(
         lr: float,
         optimizer: str = "bounded",
         max_beam_size: float | None = None,
+        restarts: int = 1,
         ):
     
     # config settings for genome
@@ -92,9 +95,9 @@ def evaluate_test_genomes(
             for trial in range(num_trials):
                 # seed per trial: random start that is reproducible, and the same for every epoch count
                 genome_config.lattice_seed = trial
-                initial = genome_config.to_randomized_lattice(g)  # same lattice evaluate_genome starts from
+                initial = genome_config.to_randomized_lattice(g)  # same lattice evaluate_genome starts from (restart 0)
                 out = LatgenXoptGeneticAlgorithm.evaluate_genome(
-                    inputs, genome_config, test_beam, optim)
+                    inputs, genome_config, test_beam, optim, restarts)
                 rows.append({"name": name, "epochs": epochs, "trial": trial,
                             **{k: out[k] for k in BEAM_OBSERVABLES},
                             "lattice_length": out["lattice_length"], "max_beam_size": out["max_beam_size"]})
@@ -102,7 +105,8 @@ def evaluate_test_genomes(
                     for param, p in ele.named_parameters(recurse=False):
                         settings.append({"name": name, "epochs": epochs, "trial": trial,
                                          "element": ele.name, "param": param,
-                                         "initial": p.item(), "final": out[ele.name][param]})
+                                         "initial": p.item() if restarts == 1 else np.nan,
+                                         "final": out[ele.name][param]})
 
     return pd.DataFrame(rows), pd.DataFrame(settings)
 
@@ -147,9 +151,14 @@ def plot_convergence(df: pd.DataFrame, spread: pd.DataFrame, tol: float, path: P
             axes[0, j].plot(med.index, med[obs], color=color, lw=2, marker="o", ms=4, label=name)
             axes[0, j].fill_between(med.index, lo[obs], hi[obs], color=color, alpha=0.15, lw=0)
             axes[1, j].plot(spread.loc[name].index, spread.loc[name][obs], color=color, lw=2, marker="o", ms=4)
+    lo, hi = df["epochs"].min(), df["epochs"].max()
     for j, obs in enumerate(BEAM_OBSERVABLES):
         axes[0, j].set(title=obs, yscale="log")
-        axes[0, j].set_xscale("symlog", linthresh=1)  # log axis that still shows epochs=0
+        if lo > 0:
+            axes[0, j].set_xscale("log")
+        else:
+            axes[0, j].set_xscale("symlog", linthresh=1)  # log axis that still shows epochs=0
+        axes[0, j].set_xlim(lo / 1.3 if lo > 0 else -0.3, hi * 1.3)
         axes[1, j].axhline(tol, color="0.5", ls="--", lw=1)
         axes[1, j].set(xlabel="epochs")
     axes[0, 0].set_ylabel("|value| (m): median, min-max band")
@@ -171,6 +180,7 @@ if __name__ == "__main__":
                     help="epoch counts to sweep the optimizer over")
     ap.add_argument("--optimizer", choices=("bounded", "adam"), default="bounded",
                     help="bounded: L-BFGS inside the physical bounds (BoundedOptimization) | adam: GradientOptimization")
+    ap.add_argument("--restarts", type=int, default=1, help="starting lattices per trial; the best one is kept")
     ap.add_argument("--lr", type=float, default=1e-3, help="learning rate (adam only)")
     ap.add_argument("--num-trials", type=int, default=20, help="number of evaluations for each genome")
     ap.add_argument("--max-lattice-length", type=float, default=10.0, help="maximum allowed lattice length")
@@ -196,6 +206,7 @@ if __name__ == "__main__":
         args.lr,
         args.optimizer,
         args.max_beam_size or None,
+        args.restarts,
     )
     results.to_csv(out / "optim_values.csv", index=False, float_format="%.4e")
     settings.to_csv(out / "lattice_settings.csv", index=False, float_format="%.4e")
@@ -208,7 +219,7 @@ if __name__ == "__main__":
 
     # record log file with results
     log = "\n".join([
-        f"optimizer={args.optimizer}  lr={args.lr}  max_beam_size={args.max_beam_size}  num_trials={args.num_trials}  min_drift_length={args.min_drift_length}  "
+        f"optimizer={args.optimizer}  restarts={args.restarts}  lr={args.lr}  max_beam_size={args.max_beam_size}  num_trials={args.num_trials}  min_drift_length={args.min_drift_length}  "
         f"max_lattice_length={args.max_lattice_length}  epochs={args.epochs}",
         f"spread across {args.num_trials} trials (decades, log10(max/min), values below floor={args.floor} m count as equal):",
         summary.to_string(index=False),
