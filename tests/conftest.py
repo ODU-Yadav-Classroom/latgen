@@ -13,7 +13,7 @@ from latgen.ga.genes import Element
 def genome_config(beam) -> LatgenGenomeConfig:
     return LatgenGenomeConfig(
         genome_length=5,
-        allowed_genes=[Element.D, Element.B, Element.Q],
+        allowed_genes=[Element.C, Element.Q],
         max_lattice_length=10.0,
         input_beam=beam,
     )

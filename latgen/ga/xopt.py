@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import os
+from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import pandas as pd
 from typing import Sequence, Optional
@@ -12,8 +13,9 @@ import torch
 from xopt import Evaluator, Xopt, VOCS
 from xopt.generators.ga.operators import CrossoverOperator, MutationOperator
 
-from latgen.optim.gradient import BEAM_OBSERVABLES, GradientOptimization
-from latgen.ga.genome import LatgenGenomeConfig
+from latgen.optim.bounded import BoundedOptimization, max_beam_size
+from latgen.optim.gradient import BEAM_OBSERVABLES, GradientOptimization, beam_loss, loss_scale
+from latgen.ga.genome import BEAM_SIZE_TOLERANCE, LatgenGenomeConfig
 from latgen.ga.custom_nsga2 import SeededNSGA2Generator
 from latgen.ga.lattice import apply_element_settings
 
@@ -26,12 +28,13 @@ class LatgenXoptGeneticAlgorithm:
         self,
         epochs: int,
         genome_config: LatgenGenomeConfig,
-        optimizer: GradientOptimization,
+        optimizer: GradientOptimization | BoundedOptimization,
         crossover: CrossoverOperator,
         mutation: MutationOperator,
         output_dir: str | os.PathLike | None=None,
         objectives: dict[str, str] = OBJECTIVES,
         population_size: int = 50,
+        restarts: int = 1,
     ):
         """
         Parameters
@@ -40,8 +43,8 @@ class LatgenXoptGeneticAlgorithm:
             Number of epochs to run GA (i.e. number of generations to consider)
         genome_config: LatgenGenomeConfig
             configuration settings for each genome individual
-        optimizer: GradientOptimization
-            tony's optimizer class for inner optimization layer
+        optimizer: GradientOptimization | BoundedOptimization
+            optimizer for the inner optimization layer (element settings of one genome)
         crossover: CrossoverOpertaor
             Xopt GA crossover object
         mutation: MutationOperator
@@ -54,6 +57,10 @@ class LatgenXoptGeneticAlgorithm:
             (ie: SPOT_CENTROID_OBJECTIVES)
         population_size: int = 50
             population size of each generation
+        restarts: int = 1
+            starting points (initial element values) optimized per genome; the lowest-loss one
+            is its fitness. The optimum depends strongly on the start, so this makes a genome's
+            fitness much less noisy.
 
         Attributes
         -----
@@ -67,6 +74,7 @@ class LatgenXoptGeneticAlgorithm:
         self.crossover = crossover
         self.mutation = mutation
         self.pop_size = population_size
+        self.restarts = restarts
 
         self.xopt: Optional[Xopt] = None
 
@@ -76,16 +84,39 @@ class LatgenXoptGeneticAlgorithm:
         inputs: dict,
         genome_config: LatgenGenomeConfig,
         beam: ParticleBeam,
-        optimizer: GradientOptimization,
+        optimizer: GradientOptimization | BoundedOptimization,
+        restarts: int = 1,
     ) -> dict:
         genome: Sequence[float] = genome_config.decode_genome(inputs)
-        # seeded per genome, so re-evaluating a genome reproduces its fitness
-        lattice = genome_config.to_randomized_lattice(genome)
+        scale = loss_scale(beam)
 
-        # compute objective values; projection keeps parameters physical after every step
-        optim_lattice, _, _ = optimizer.optimize(
-            lattice, beam, projection=genome_config.constraint_projection
-        )
+        limit = genome_config.max_beam_size
+        optim_lattice, best_key, best_size = None, None, None
+        for restart in range(restarts):
+            # seeded per genome (and restart), so re-evaluating a genome reproduces its fitness
+            lattice = genome_config.to_randomized_lattice(
+                genome, seed=genome_config.genome_seed(genome, restart)
+            )
+
+            if isinstance(optimizer, BoundedOptimization):
+                candidate, loss = optimizer.optimize(
+                    lattice, beam, genome_config.max_lattice_length, genome_config.min_lattice_length,
+                    max_beam_size=limit,
+                )
+            else:
+                # projection keeps parameters physical after every step
+                candidate, _, _ = optimizer.optimize(
+                    lattice, beam, projection=genome_config.constraint_projection
+                )
+                with torch.no_grad():
+                    loss = beam_loss(candidate.track(beam), scale).item()
+
+            # feasible restarts first (lowest loss), then the least oversized one
+            size = max_beam_size(candidate, beam)
+            feasible = limit is None or size <= limit * (1 + BEAM_SIZE_TOLERANCE)
+            key = (not feasible, loss if feasible else size)
+            if best_key is None or key < best_key:
+                optim_lattice, best_key, best_size = candidate, key, size
 
         # TODO: retrieve obj. values from optimizer instead of running beam again
         with torch.no_grad():
@@ -108,8 +139,12 @@ class LatgenXoptGeneticAlgorithm:
             for ele in optim_lattice.elements
         }
 
-        # total length is checked against LatgenGenomeConfig.xopt_constraints
-        return vocs_objectives | {"lattice_length": optim_lattice.length.item()} | final_settings
+        # total length and beam size are checked against LatgenGenomeConfig.xopt_constraints
+        return (
+            vocs_objectives
+            | {"lattice_length": optim_lattice.length.item(), "max_beam_size": best_size}
+            | final_settings
+        )
 
 
     @property
@@ -125,15 +160,26 @@ class LatgenXoptGeneticAlgorithm:
     def xopt_evaluator(self) -> Evaluator:
         """ max_workers: Number of candidates to evaluate per xopt.step()
                 For GA, we want this to be the population size.
+            executor: at most one process per CPU, each with one torch thread. Otherwise
+                population_size processes x torch's default thread count oversubscribe the CPUs.
         """
+        executor = None
+        if self.pop_size > 1:
+            executor = ProcessPoolExecutor(
+                max_workers=min(self.pop_size, os.cpu_count() or 1),
+                initializer=torch.set_num_threads,
+                initargs=(1,),
+            )
         return Evaluator(
             function=self.evaluate_genome, 
             function_kwargs={
                 "genome_config": self.genome_config,
                 "beam": self.genome_config.input_beam,
                 "optimizer": self.optimizer,
+                "restarts": self.restarts,
             },
             max_workers=self.pop_size,
+            executor=executor,
             )
 
 

@@ -37,7 +37,7 @@ def ga_configure(
     # config settings for genomes with max lattice length 10 meters.
     genome_config = LatgenGenomeConfig(
         genome_length=genome_length,
-        allowed_genes=[Element.D, Element.B, Element.Q],
+        allowed_genes=[Element.C, Element.Q],
         max_lattice_length=10.0,
         input_beam=input_beam,
     )
