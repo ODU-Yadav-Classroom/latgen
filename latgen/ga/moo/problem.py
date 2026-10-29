@@ -60,7 +60,7 @@ class LatticeEvaluator:
     Parameter Notes
     -------
     max_beam_size: float, optional
-        limit (m) on the rms beam distance at every element exit TODO: replace with aperture elements
+        limit (m) on the rms beam distance at every element exit
     max_net_bend: float, optional
         limit (rad) on |net_bend|, so the beamline stays straight. TODO: enforce within optim; currently only the GA enforces it
     restarts: int, default=8
