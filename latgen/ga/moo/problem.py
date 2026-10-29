@@ -141,6 +141,7 @@ class LatticeProblem(Problem):
         list of objectives to optimize, choose from moo.consts.OBSERVABLES
     map_fn: Callable, default=map
         Maps the evaluator over the new genomes of a generation
+        Claude: Set to an executor's map for parallel evaluation (see scripts/moo_run.py).
     """
 
     def __init__(
