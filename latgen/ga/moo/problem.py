@@ -14,6 +14,7 @@ from scipy.constants import c as SPEED_OF_LIGHT
 from latgen.ga.moo.genes import Gene
 from latgen.ga.moo.lattice import build_lattice
 from latgen.optim.bounded import BoundedOptimization, max_beam_size as largest_beam_size
+from latgen.optim.gradient import BEAM_OBSERVABLES
 from latgen.ga.moo.consts import (
     MIN_DRIFT_LENGTH,
     OBJECTIVE_FLOOR,
@@ -26,8 +27,7 @@ DEFAULT_OBJECTIVES = ("sigma_x", "sigma_y", "centroid")
 
 
 def _genome_seed(genome: Sequence[Gene], base_seed: int | None, restart: int = 0) -> int | None:
-    """ (used in problem.py)
-    Deterministic seed for a genome's initial element values, so the same genome always starts
+    """ Deterministic seed for a genome's initial element values, so the same genome always starts
     from the same values. restart > 0 gives independent seeds for further starting points."""
     if base_seed is None:
         return None
@@ -64,7 +64,7 @@ class LatticeEvaluator:
     max_net_bend: float, optional
         limit (rad) on |net_bend|, so the beamline stays straight. TODO: enforce within optim; currently only the GA enforces it
     restarts: int, default=8
-        see latgen/dev_notes/check_evaluator/
+        see /dev_notes/check_evaluator/results.md
     seed: int, optional
         base seed for initial element values (see _genome_seed) and for the GA (run_nsga2),
         so one seed reproduces a whole run.
@@ -139,9 +139,6 @@ class LatticeProblem(Problem):
         configured object for evaluation, similar to LatgenGenomeConfig
     objectives: Sequence[str], default=DEFAULT_OBJECTIVES
         list of objectives to optimize, choose from moo.consts.OBSERVABLES
-    map_fn: Callable, default=map
-        Maps the evaluator over the new genomes of a generation
-        Claude: Set to an executor's map for parallel evaluation (see scripts/moo_run.py).
     """
 
     def __init__(

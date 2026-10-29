@@ -19,3 +19,6 @@ MAX_CORRECTOR_FIELD_INTEGRAL = 5e-4 # T m per plane, ie: 0.01 T over 5 cm
 # objective constraints
 OBJECTIVE_FLOOR = 1e-8 # m, objectives below it count as equal (exit values this small should be mostly numerical noise)
 BEAM_SIZE_TOLERANCE = 1e-2 # relative slack on max_beam_size (the optimizer enforces it by a penalty)
+
+# analysis
+HV_REFERENCE = 1e-2 # m, fixed hypervolume reference point for every objective, so runs are comparable

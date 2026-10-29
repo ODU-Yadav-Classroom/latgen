@@ -17,7 +17,6 @@ import numpy as np
 import torch
 import torch.nn as nn
 
-from latgen.ga.lattice import _random_drift_lengths
 from latgen.ga.moo.genes import Gene
 from latgen.ga.moo.consts import (
     MIN_DRIFT_LENGTH,
@@ -26,6 +25,20 @@ from latgen.ga.moo.consts import (
     MAX_DIPOLE_FIELD,
     MAX_CORRECTOR_FIELD_INTEGRAL,
 )
+
+
+def _random_drift_lengths(
+    n_drifts: int, min_length: float, drift_budget: float, rng: np.random.Generator
+) -> np.ndarray:
+    """Draw all drift lengths of a lattice jointly.
+
+    The total drift length is uniform in [n_drifts * min_length, drift_budget], and the part
+    above the minimums is split by a flat Dirichlet, so no drift position is favoured
+    (drawing each drift from the remaining budget gives the first drift ~half of it).
+    """
+    floor = n_drifts * min_length
+    total = rng.uniform(low=floor, high=drift_budget)
+    return min_length + rng.dirichlet(np.ones(n_drifts)) * (total - floor)
 
 
 def _random_parameter(rng: np.random.Generator, bound: float) -> nn.Parameter:
@@ -72,7 +85,7 @@ def build_lattice(
 
     brho: beam rigidity (T m) that converts the magnet limits to optics strengths.
 
-    Drift lengths are drawn jointly (latgen.ga.lattice._random_drift_lengths): each is at
+    Drift lengths are drawn jointly (_random_drift_lengths): each is at
     least min_drift_length, and together they fit in max_lattice_length - (total element length).
     """
     if not fits(genome, max_lattice_length, min_drift_length):
