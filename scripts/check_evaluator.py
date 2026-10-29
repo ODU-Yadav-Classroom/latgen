@@ -1,12 +1,18 @@
 """script to test the number of optim runs that are required for consistent lattice evaluations.
     
+    Results: see ../dev_notes/check_evaluator/results.md
+
     What it checks: 
      - For each genome and epoch count, it runs --num-trials evaluations of the same genome,
         each from a different random starting lattice (seeded by trial number). 
      - It then checks whether the optimized beam observables agree across those trials: mu_x, sigma_x, mu_y and sigma_y.
      - The tolerance is in orders of magnitude. The default of 1 means the worst trial is within 10× of the best.
-     - The reported epoch count must hold for longer runs too. The "converged from epochs = N" line is the smallest 
-        N where every genome and every observable is within tolerance, and stays within it at every larger epoch count you swept.
+     - It also checks the GA objectives, spot_size = hypot(sigma_x, sigma_y) and centroid = hypot(mu_x, mu_y).
+        The per-plane values can disagree across trials when the spot does not, ie: x/y mirror-image solutions.
+     - The reported epoch count must hold for longer runs too. The "converged from epochs = N" line is the smallest
+        N where every genome's spot_size and centroid are within tolerance, and stay within it at every larger epoch count you swept.
+     - The spread is worst-case (one bad trial fails it), so the "good trials" columns give how often a trial
+        is bad: the fraction of trials whose spot_size and centroid are both within tolerance of the best trial.
     
     Tested genomes (a drift is placed after every element automatically):
     - two correctors (C-D-C-D)
@@ -41,7 +47,9 @@ TEST_GENOMES = {
         "double_fodo":     [Element.Q, Element.Q, Element.Q, Element.Q],
         "double_fodo_2c":  [Element.C, Element.Q, Element.Q, Element.C, Element.Q, Element.Q],
     }
-DISTGEN_PATH = Path(__file__).resolve().parents[1] / "templates" / "distgen30MeV.yaml"
+OBJECTIVES = ("spot_size", "centroid")  # the GA's default spot-centroid objectives
+OBSERVABLES = (*BEAM_OBSERVABLES, *OBJECTIVES)
+DISTGEN_PATH =Path(__file__).resolve().parents[1] / "templates" / "distgen30MeV.yaml"
 COLORS = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]
 
 
@@ -108,33 +116,53 @@ def evaluate_test_genomes(
                                          "initial": p.item() if restarts == 1 else np.nan,
                                          "final": out[ele.name][param]})
 
-    return pd.DataFrame(rows), pd.DataFrame(settings)
+    return add_objectives(pd.DataFrame(rows)), pd.DataFrame(settings)
+
+
+def add_objectives(df: pd.DataFrame) -> pd.DataFrame:
+    """Adds the GA objectives (spot_size, centroid) computed from the per-plane values."""
+    return df.assign(spot_size=np.hypot(df["sigma_x"], df["sigma_y"]),
+                     centroid=np.hypot(df["mu_x"], df["mu_y"]))
+
+
+def _log_values(df: pd.DataFrame, floor: float) -> pd.DataFrame:
+    return np.log10(df[list(OBSERVABLES)].clip(lower=floor))
 
 
 def convergence(df: pd.DataFrame, floor: float = 1e-12) -> pd.DataFrame:
     """Order of mag of values spanned across trials, per genome and epoch count.
     Values below floor (m) count as equal to it, ie: a centroid at 1e-5 m and 1e-7 m are both ~zero."""
-    logs = np.log10(df[list(BEAM_OBSERVABLES)].clip(lower=floor))
-    g = logs.groupby([df["name"], df["epochs"]], sort=False)
+    g = _log_values(df, floor).groupby([df["name"], df["epochs"]], sort=False)
     return g.max() - g.min()
 
 
-def summary_table(df: pd.DataFrame, spread: pd.DataFrame) -> pd.DataFrame:
+def good_fraction(df: pd.DataFrame, floor: float, tol: float) -> pd.Series:
+    """Fraction of trials whose spot_size and centroid are both within tol decades of the best trial,
+    per genome and epoch count. Unlike the spread, this says how often a trial is bad."""
+    logs = _log_values(df, floor)[list(OBJECTIVES)]
+    best = logs.groupby([df["name"], df["epochs"]], sort=False).transform("min")
+    good = ((logs - best) < tol).all(axis=1)
+    return good.groupby([df["name"], df["epochs"]], sort=False).mean()
+
+
+def summary_table(df: pd.DataFrame, spread: pd.DataFrame, good: pd.Series) -> pd.DataFrame:
     """ *ai scripted*
     One row per genome/epochs: median |value| (m) and spread (decades) side by side per observable."""
-    med = df.groupby(["name", "epochs"], sort=False)[list(BEAM_OBSERVABLES)].median()
+    med = df.groupby(["name", "epochs"], sort=False)[list(OBSERVABLES)].median()
     table = pd.DataFrame(index=med.index)
-    for obs in BEAM_OBSERVABLES:
+    for obs in OBSERVABLES:
         table[f"{obs} median [m]"] = med[obs].map("{:.3e}".format)
         table[f"{obs} spread [dec]"] = spread[obs].map("{:.2f}".format)
-    table["max spread [dec]"] = spread.max(axis=1).map("{:.2f}".format)
+    table["max per-plane spread [dec]"] = spread[list(BEAM_OBSERVABLES)].max(axis=1).map("{:.2f}".format)
+    table["max objective spread [dec]"] = spread[list(OBJECTIVES)].max(axis=1).map("{:.2f}".format)
+    table["good trials"] = good.map("{:.0%}".format)
     return table.reset_index()
 
 
 def converged_epochs(spread: pd.DataFrame, tol: float) -> int | None:
     """ *ai scripted*
-    Smallest epoch count from which every genome/observable stays within tol decades."""
-    ok = (spread < tol).all(axis=1).groupby("epochs").all().sort_index()
+    Smallest epoch count from which every genome's spot_size and centroid stay within tol decades."""
+    ok = (spread[list(OBJECTIVES)] < tol).all(axis=1).groupby("epochs").all().sort_index()
     bad = ok.index[~ok]
     stable = ok.index[ok.index > bad.max()] if len(bad) else ok.index
     return int(stable[0]) if len(stable) else None
@@ -143,16 +171,16 @@ def converged_epochs(spread: pd.DataFrame, tol: float) -> int | None:
 def plot_convergence(df: pd.DataFrame, spread: pd.DataFrame, tol: float, path: Path):
     """ *ai scripted*
     """
-    fig, axes = plt.subplots(2, len(BEAM_OBSERVABLES), figsize=(14, 6), sharex=True, sharey="row")
+    fig, axes = plt.subplots(2, len(OBJECTIVES), figsize=(8, 6), sharex=True, sharey="row")
     for color, name in zip(COLORS, df["name"].unique()):
-        stats = df[df["name"] == name].groupby("epochs")[list(BEAM_OBSERVABLES)]
+        stats = df[df["name"] == name].groupby("epochs")[list(OBJECTIVES)]
         lo, med, hi = stats.min(), stats.median(), stats.max()
-        for j, obs in enumerate(BEAM_OBSERVABLES):
+        for j, obs in enumerate(OBJECTIVES):
             axes[0, j].plot(med.index, med[obs], color=color, lw=2, marker="o", ms=4, label=name)
             axes[0, j].fill_between(med.index, lo[obs], hi[obs], color=color, alpha=0.15, lw=0)
             axes[1, j].plot(spread.loc[name].index, spread.loc[name][obs], color=color, lw=2, marker="o", ms=4)
     lo, hi = df["epochs"].min(), df["epochs"].max()
-    for j, obs in enumerate(BEAM_OBSERVABLES):
+    for j, obs in enumerate(OBJECTIVES):
         axes[0, j].set(title=obs, yscale="log")
         if lo > 0:
             axes[0, j].set_xscale("log")
@@ -169,6 +197,25 @@ def plot_convergence(df: pd.DataFrame, spread: pd.DataFrame, tol: float, path: P
         ax.spines[["top", "right"]].set_visible(False)
     fig.tight_layout()
     fig.savefig(path, dpi=150)
+
+
+def report(results: pd.DataFrame, out: Path, header: str, floor: float, tol: float) -> str:
+    """Writes convergence.csv, convergence.png and convergence.log to out and returns the log text.
+    header: first log line (run settings)."""
+    spread = convergence(results, floor)
+    summary = summary_table(results, spread, good_fraction(results, floor, tol))
+    summary.to_csv(out / "convergence.csv", index=False)
+    plot_convergence(results, spread, tol, out / "convergence.png")
+
+    log = "\n".join([
+        header,
+        f"spread across trials (decades, log10(max/min), values below floor={floor} m count as equal); "
+        f"good trials: spot_size and centroid both within {tol} decades of the best trial:",
+        summary.to_string(index=False),
+        f"converged (spot_size and centroid < {tol} decades) from epochs = {converged_epochs(spread, tol)}",
+    ])
+    (out / "convergence.log").write_text(log + "\n")
+    return log
 
 
 if __name__ == "__main__":
@@ -211,21 +258,10 @@ if __name__ == "__main__":
     results.to_csv(out / "optim_values.csv", index=False, float_format="%.4e")
     settings.to_csv(out / "lattice_settings.csv", index=False, float_format="%.4e")
 
-    spread = convergence(results, args.floor)
-    summary = summary_table(results, spread)
-    summary.to_csv(out / "convergence.csv", index=False)
-    plot_convergence(results, spread, args.tol, out / "convergence.png")
-
-
     # record log file with results
-    log = "\n".join([
-        f"optimizer={args.optimizer}  restarts={args.restarts}  lr={args.lr}  max_beam_size={args.max_beam_size}  num_trials={args.num_trials}  min_drift_length={args.min_drift_length}  "
-        f"max_lattice_length={args.max_lattice_length}  epochs={args.epochs}",
-        f"spread across {args.num_trials} trials (decades, log10(max/min), values below floor={args.floor} m count as equal):",
-        summary.to_string(index=False),
-        f"converged (< {args.tol} decades) from epochs = {converged_epochs(spread, args.tol)}",
-    ])
-    (out / "convergence.log").write_text(log + "\n")
+    header = (f"optimizer={args.optimizer}  restarts={args.restarts}  lr={args.lr}  max_beam_size={args.max_beam_size}  num_trials={args.num_trials}  min_drift_length={args.min_drift_length}  "
+              f"max_lattice_length={args.max_lattice_length}  epochs={args.epochs}")
+    log = report(results, out, header, args.floor, args.tol)
 
     print(log)
     print(f"Wrote optim_values.csv, lattice_settings.csv, convergence.csv, convergence.png, convergence.log to {out}")
