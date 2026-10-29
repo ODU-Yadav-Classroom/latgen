@@ -94,7 +94,7 @@ def _fixed_lattice_length(genome: Sequence[float], max_lattice_length: float):
     if fixed_length > max_lattice_length:
         raise ValueError(
             f"Genome requires {fixed_length:.3f} m of fixed-length "
-            f"elements, but max_lattice_length is "
+            f"elements and minimum drifts, but max_lattice_length is "
             f"{max_lattice_length:.3f} m."
         )
 
