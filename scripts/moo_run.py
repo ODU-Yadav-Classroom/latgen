@@ -8,12 +8,17 @@ Outputs in <out-root>/<run_name> (default .local/moo_runs/<run_name>):
 Defaults are the full run. A cheap local check:
     python scripts/moo_run.py templates/distgen30MeV.yaml smoke --pop-size 8 --n-gen 5 --restarts 1 --iterations 50
 
+Benchmarks: --lookup <enumeration.pkl> (from scripts/moo_enumerate.py) takes every fitness from an
+enumeration instead of optimizing, so the run takes seconds. Fitness is deterministic, so the GA visits
+exactly the genomes it would have optimized, and n_evaluated counts only those.
+
 See latgen/ga/moo/README.md for the design.
 """
 from __future__ import annotations
 
 import argparse
 import os
+import pickle
 from concurrent.futures import ProcessPoolExecutor
 
 import cheetah
@@ -46,6 +51,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("distgen_input", help="distgen yaml for the input beam")
     parser.add_argument("run_name", help="output directory name, inside --out-root")
     parser.add_argument("--out-root", default=".local/moo_runs")
+    parser.add_argument("--lookup", default=None,
+                        help="enumeration.pkl to look fitness up in; its problem settings are used, except --objectives")
     parser.add_argument("--resume", action="store_true",
                         help="continue from the run's checkpoint.pkl (problem settings come from the checkpoint)")
     parser.add_argument("--n-gen", type=int, default=100, help="total generations (on --resume: new total)")
@@ -76,9 +83,16 @@ if __name__ == "__main__":
     os.makedirs(output_dir, exist_ok=True)
     checkpoint = os.path.join(output_dir, "checkpoint.pkl")
 
+    if args.lookup:
+        with open(args.lookup, "rb") as f:
+            enumeration = pickle.load(f)
+
     if args.resume:
         algorithm = load_checkpoint(checkpoint)
         algorithm.termination = MaximumGenerationTermination(args.n_gen) # update termination
+    elif args.lookup:
+        problem = LatticeProblem(enumeration.n_var, enumeration.genes, enumeration.evaluator, args.objectives)
+        algorithm = setup_nsga2(problem, args.pop_size, args.n_gen, args.mutation_prob, seed=args.ga_seed)
     else:
         evaluator = LatticeEvaluator(
             beam=input_beam(args.distgen_input),
@@ -99,9 +113,12 @@ if __name__ == "__main__":
         )
         algorithm = setup_nsga2(problem, args.pop_size, args.n_gen, args.mutation_prob, seed=args.ga_seed)
 
-    # one torch thread per worker, otherwise workers x torch's default threads oversubscribe the CPUs
-    with ProcessPoolExecutor(args.workers, initializer=torch.set_num_threads, initargs=(1,)) as pool:
-        res = run_nsga2(algorithm, checkpoint, map_fn=pool.map)
+    if args.lookup:
+        res = run_nsga2(algorithm, checkpoint, map_fn=lambda _, genomes: [enumeration.evaluations[g] for g in genomes])
+    else:
+        # one torch thread per worker, otherwise workers x torch's default threads oversubscribe the CPUs
+        with ProcessPoolExecutor(args.workers, initializer=torch.set_num_threads, initargs=(1,)) as pool:
+            res = run_nsga2(algorithm, checkpoint, map_fn=pool.map)
 
     problem = algorithm.problem
     evaluations(problem).to_csv(os.path.join(output_dir, "evaluations.csv"), index=False)
