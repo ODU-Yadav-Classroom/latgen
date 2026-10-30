@@ -4,17 +4,23 @@ and (optionally) check by which generation a GA run from scripts/moo_run.py foun
 
 Uses the same LatticeEvaluator / LatticeProblem as moo_run.py, so with the same settings and seed
 every genome gets exactly the same fitness as in the GA (fitness is deterministic for a fixed seed).
+A GA run can therefore look its fitness up in the enumeration (moo_run.py --lookup) and follow
+exactly the path it would have taken optimizing every genome itself, in seconds instead of hours.
+
+The stored results hold every observable, so one enumeration serves any --objectives: the
+enumeration's other settings are kept when it is loaded, --objectives is taken from the command line.
 
 Outputs in <out-root>/<run_name> (default .local/moo_runs/<run_name>):
-    enumeration.pkl          the LatticeProblem with every genome in problem.evaluations
-    evaluations.csv          every genome (see analysis.evaluations), plus feasible / on_front columns
-    recovery_<ga_run>.csv    with --compare: per GA generation, how much of the true front was found
+    enumeration.pkl            the LatticeProblem with every genome in problem.evaluations
+    evaluations.csv            every genome (see analysis.evaluations) plus a feasible column, written once
+    front_<objectives>.csv     without --compare: the true front for these objectives
+    recovery_<ga_run>.csv      with --compare: per GA generation, how much of the true front was found
 
 A cheap local check (2^3 = 8 genomes):
     python scripts/moo_enumerate.py templates/distgen30MeV.yaml enum_smoke --n-genes 3 --restarts 1 --iterations 50
-Full settings (C, Q: 2^6 = 64 genomes), then compare with a GA run of the same settings:
+Full settings (C, Q: 2^6 = 64 genomes), then a GA run that looks its fitness up, and the comparison:
     python scripts/moo_enumerate.py templates/distgen30MeV.yaml enum6
-    python scripts/moo_run.py templates/distgen30MeV.yaml ga6 --genes C Q --n-genes 6 --pop-size 10 --n-gen 30
+    python scripts/moo_run.py templates/distgen30MeV.yaml ga6 --lookup .local/moo_runs/enum6/enumeration.pkl --pop-size 10 --n-gen 30
     python scripts/moo_enumerate.py templates/distgen30MeV.yaml enum6 --compare .local/moo_runs/ga6
 """
 from __future__ import annotations
@@ -163,26 +169,35 @@ if __name__ == "__main__":
     path = os.path.join(output_dir, "enumeration.pkl")
 
     # enumerate once; later calls (ie: --compare) load the result
-    if os.path.exists(path):
-        print(f"loading {path} (its settings are used, not the command line's)")
-        with open(path, "rb") as f:
-            problem = pickle.load(f)
-        problem.map_fn = map # excluded from the pickle
-    else:
+    enumerated = not os.path.exists(path)
+    if enumerated:
         start = time.perf_counter()
-        problem = enumerate_genomes(args)
+        stored = enumerate_genomes(args)
         print(f"enumeration took {(time.perf_counter() - start) / 60:.1f} min")
         with open(path, "wb") as f:
-            pickle.dump(problem, f)
+            pickle.dump(stored, f)
+    else:
+        print(f"loading {path} (its settings are used, except --objectives)")
+        with open(path, "rb") as f:
+            stored = pickle.load(f)
+
+    # score on the command line's objectives
+    problem = LatticeProblem(stored.n_var, stored.genes, stored.evaluator, args.objectives)
+    problem.evaluations = stored.evaluations
 
     genomes, F, CV = score(problem)
     true_front = feasible_front(genomes, F, CV)
     true_hv = hypervolumes(SimpleNamespace(data={"F": [F], "CV": [CV]}))[0] # same normalization as the GA plots
 
-    table = evaluations(problem)
-    table["feasible"] = CV <= 0.0
-    table["on_front"] = [g in true_front for g in genomes]
-    table.to_csv(os.path.join(output_dir, "evaluations.csv"), index=False)
+    # files shared by all --compare calls are written only by the calls without it, so parallel compares don't collide
+    if enumerated:
+        table = evaluations(problem)
+        table["feasible"] = CV <= 0.0
+        table.to_csv(os.path.join(output_dir, "evaluations.csv"), index=False)
+    if not args.compare:
+        front = [{"genome": "-".join(gene.name for gene in g)} | {k: v for k, v in problem.evaluations[g].items() if k != "lattice"}
+                 for g in genomes if g in true_front]
+        pd.DataFrame(front).to_csv(os.path.join(output_dir, f"front_{'-'.join(args.objectives)}.csv"), index=False)
 
     print(f"{len(genomes)} genomes, {int(np.sum(CV <= 0.0))} feasible, {len(true_front)} on the true front "
           f"(normalized hypervolume {true_hv:.4f}):")
