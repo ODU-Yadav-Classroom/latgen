@@ -30,12 +30,10 @@ import itertools
 import os
 import pickle
 import time
-from concurrent.futures import ProcessPoolExecutor
 from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
-import torch
 from pymoo.util.nds.non_dominated_sorting import NonDominatedSorting
 
 from latgen.ga.moo.analysis import evaluations, hypervolumes
@@ -45,7 +43,7 @@ from latgen.ga.moo.lattice import fits
 from latgen.ga.moo.nsga2 import load_checkpoint
 from latgen.ga.moo.problem import DEFAULT_OBJECTIVES, LatticeEvaluator, LatticeProblem
 from latgen.optim.bounded import BoundedOptimization
-from moo_run import input_beam
+from moo_run import evaluator_pool, input_beam
 
 
 def parse_args() -> argparse.Namespace:
@@ -112,9 +110,8 @@ def enumerate_genomes(args: argparse.Namespace) -> LatticeProblem:
                if fits(g, args.max_lattice_length, args.min_drift_length)]
     print(f"evaluating {len(genomes)} genomes on {args.workers} workers")
 
-    # one torch thread per worker, as in moo_run.py
-    with ProcessPoolExecutor(args.workers, initializer=torch.set_num_threads, initargs=(1,)) as pool:
-        problem.map_fn = pool.map
+    with evaluator_pool(evaluator, args.workers) as map_fn:
+        problem.map_fn = map_fn
         problem._evaluate(np.array(genomes, dtype=object), {}) # fills problem.evaluations
     problem.map_fn = map
     return problem
