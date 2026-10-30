@@ -23,6 +23,7 @@ import argparse
 import itertools
 import os
 import pickle
+import time
 from concurrent.futures import ProcessPoolExecutor
 from types import SimpleNamespace
 
@@ -125,7 +126,8 @@ def score(problem: LatticeProblem) -> tuple[list[tuple], np.ndarray, np.ndarray]
 def compare(problem: LatticeProblem, true_front: set[tuple], true_hv: float, ga_dir: str) -> pd.DataFrame:
     """Per GA generation: how many true-front genomes were evaluated so far, are in the population,
     and are on the population's feasible front; how many front genomes are not on the true front;
-    and the population's hypervolume as a share of the true front's."""
+    and the population's hypervolume as a share of the true front's. random_evaluated is the
+    expected true_front_evaluated of random sampling (without replacement) after n_evaluated genomes."""
     algorithm = load_checkpoint(os.path.join(ga_dir, "checkpoint.pkl"))
     ga_problem = algorithm.problem
     ga, enum = settings(ga_problem), settings(problem)
@@ -145,6 +147,7 @@ def compare(problem: LatticeProblem, true_front: set[tuple], true_hv: float, ga_
             "generation": gen,
             "n_evaluated": n_evaluated,
             "true_front_evaluated": len(true_front & set(evaluated[:n_evaluated])),
+            "random_evaluated": round(len(true_front) * n_evaluated / len(problem.evaluations), 2),
             "true_front_in_pop": len(true_front & set(pop)),
             "true_front_on_ga_front": len(true_front & ga_front),
             "ga_front_not_true": len(ga_front - true_front),
@@ -166,7 +169,9 @@ if __name__ == "__main__":
             problem = pickle.load(f)
         problem.map_fn = map # excluded from the pickle
     else:
+        start = time.perf_counter()
         problem = enumerate_genomes(args)
+        print(f"enumeration took {(time.perf_counter() - start) / 60:.1f} min")
         with open(path, "wb") as f:
             pickle.dump(problem, f)
 

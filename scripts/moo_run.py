@@ -64,7 +64,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--max-beam-size", type=float, default=5e-3, help="m, 0 for no limit")
     parser.add_argument("--max-net-bend", type=float, default=0.0,
                         help="rad, optional limit on |summed dipole angles| (straight beamline), ie: 1e-3. 0 for no limit")
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--seed", type=int, default=0, help="seeds the evaluator, and the GA unless --ga-seed is given")
+    parser.add_argument("--ga-seed", type=int, default=None, help="GA seed, default --seed")
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
     return parser.parse_args()
 
@@ -96,7 +97,7 @@ if __name__ == "__main__":
             evaluator=evaluator, 
             objectives=args.objectives
         )
-        algorithm = setup_nsga2(problem, args.pop_size, args.n_gen, args.mutation_prob)
+        algorithm = setup_nsga2(problem, args.pop_size, args.n_gen, args.mutation_prob, seed=args.ga_seed)
 
     # one torch thread per worker, otherwise workers x torch's default threads oversubscribe the CPUs
     with ProcessPoolExecutor(args.workers, initializer=torch.set_num_threads, initargs=(1,)) as pool:
