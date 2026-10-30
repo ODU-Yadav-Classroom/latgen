@@ -58,7 +58,7 @@ Limits are physical quantities, converted to optics strengths with the beam rigi
 ### Evaluation (`problem.py`)
 - **`LatticeEvaluator`** runs `BoundedOptimization` (L-BFGS inside the bounds, float64, moments only) from `restarts` seeded starting points. It keeps the best feasible restart (lowest loss), or else the one with the least total constraint violation.
 - **Defaults: `restarts=8`, 300 iterations.** This is the smallest setting that evaluated all test lattices consistently (`/dev_notes/check_evaluator/results.md`).
-- **One `seed`** seeds both the GA (`setup_nsga2`) and every genome's starting points (`_genome_seed`), so a run is reproducible. `seed=None` makes everything random.
+- **One `seed`** seeds both the GA (`setup_nsga2`) and every genome's starting points (`_genome_seed`), so a run is reproducible. `seed=None` makes everything random. `setup_nsga2(seed=...)` (`moo_run.py --ga-seed`) seeds the GA on its own, so GA runs with different seeds share the same fitness for every genome.
 - **Caching:** every result is stored in `LatticeProblem.evaluations`, keyed by genome. A genome that returns in a later generation is never optimized again. pymoo itself only removes duplicates within the current population and offspring.
 - **Objectives:** absolute exit values, raised to at least `OBJECTIVE_FLOOR = 1e-8` m. Smaller differences are numerical noise and must not decide Pareto dominance. Raw values stay in `evaluations.csv`.
 - **Constraints** (pymoo `G ≤ 0`, each normalized by its limit; `LatticeEvaluator.violations`):

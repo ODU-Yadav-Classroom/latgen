@@ -58,9 +58,10 @@ def setup_nsga2(
     n_gen: int = 100,
     mutation_prob: float | None = None,
     replacement: Gene = Gene.C,
+    seed: int | None = None,
     verbose: bool = True,
 ) -> NSGA2:
-    """NSGA-II for a fixed n_gen generations, seeded by problem.evaluator.seed.
+    """NSGA-II for a fixed n_gen generations, seeded by `seed` (default problem.evaluator.seed).
 
     Parameters
     -------
@@ -73,6 +74,9 @@ def setup_nsga2(
         mutation_prob * k / (k - 1).
     replacement: Gene=Gene.C
         gene that LatticeRepair swaps in to shorten a genome that does not fit.
+    seed: int, default=problem.evaluator.seed
+        GA seed (sampling, selection, crossover, mutation). Apart from the evaluator's seed, so GA runs
+        with different seeds can share the same fitness for every genome.
     verbose: bool=True
     """
     evaluator = problem.evaluator
@@ -96,7 +100,8 @@ def setup_nsga2(
         eliminate_duplicates=ElementwiseDuplicateElimination(cmp_func=_same_genome),
         callback=GenerationLog(),
     )
-    return algorithm.setup(problem, termination=("n_gen", n_gen), seed=evaluator.seed, verbose=verbose)
+    seed = evaluator.seed if seed is None else seed
+    return algorithm.setup(problem, termination=("n_gen", n_gen), seed=seed, verbose=verbose)
 
 
 def run_nsga2(algorithm: NSGA2, checkpoint: str | os.PathLike, map_fn: Callable = map) -> Result:
