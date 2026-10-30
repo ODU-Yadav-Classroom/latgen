@@ -20,6 +20,7 @@ import argparse
 import os
 import pickle
 from concurrent.futures import ProcessPoolExecutor
+from contextlib import contextmanager
 
 import cheetah
 import torch
@@ -35,6 +36,32 @@ from latgen.optim.bounded import BoundedOptimization
 
 # drifts are placed after every element. B is included on purpose: with --max-net-bend the GA should learn to avoid it.
 GENES = [Gene.B, Gene.C, Gene.Q]
+
+
+_worker_evaluator: LatticeEvaluator | None = None
+
+
+def _init_worker(evaluator: LatticeEvaluator) -> None:
+    global _worker_evaluator
+    torch.set_num_threads(1) # otherwise workers x torch's default threads oversubscribe the CPUs
+    _worker_evaluator = evaluator
+
+
+def _evaluate_pickled(genome) -> bytes:
+    return pickle.dumps(_worker_evaluator(genome))
+
+
+@contextmanager
+def evaluator_pool(evaluator: LatticeEvaluator, workers: int):
+    """map_fn for LatticeProblem that evaluates genomes on `workers` processes.
+
+    Each worker gets the evaluator once, at start, and returns its results as plain pickle bytes.
+    Through a plain pool.map, torch would share every tensor of every task and result by its own
+    shared-memory mapping; a few thousand lattices exceed the per-process mapping limit
+    ("unable to mmap ... Cannot allocate memory"). Plain pickle copies the tensors instead.
+    """
+    with ProcessPoolExecutor(workers, initializer=_init_worker, initargs=(evaluator,)) as pool:
+        yield lambda _, genomes: [pickle.loads(b) for b in pool.map(_evaluate_pickled, genomes)]
 
 
 def input_beam(input_path: str) -> cheetah.ParticleBeam:
@@ -116,9 +143,8 @@ if __name__ == "__main__":
     if args.lookup:
         res = run_nsga2(algorithm, checkpoint, map_fn=lambda _, genomes: [enumeration.evaluations[g] for g in genomes])
     else:
-        # one torch thread per worker, otherwise workers x torch's default threads oversubscribe the CPUs
-        with ProcessPoolExecutor(args.workers, initializer=torch.set_num_threads, initargs=(1,)) as pool:
-            res = run_nsga2(algorithm, checkpoint, map_fn=pool.map)
+        with evaluator_pool(algorithm.problem.evaluator, args.workers) as map_fn:
+            res = run_nsga2(algorithm, checkpoint, map_fn=map_fn)
 
     problem = algorithm.problem
     evaluations(problem).to_csv(os.path.join(output_dir, "evaluations.csv"), index=False)
