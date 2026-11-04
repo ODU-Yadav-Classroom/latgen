@@ -1,6 +1,12 @@
+# Context
+resources/
+docs/
+
 # Results
 plots/
 .local/
+output*/
+runtime*/
 
 # Byte-compiled / optimized / DLL files
 __pycache__/
