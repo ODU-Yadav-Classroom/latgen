@@ -1,3 +1,7 @@
+# Context
+resources/
+docs/
+
 # Results
 plots/
 .local/
