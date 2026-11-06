@@ -37,7 +37,7 @@ def ga_configure(
     # config settings for genomes with max lattice length 10 meters.
     genome_config = LatgenGenomeConfig(
         genome_length=genome_length,
-        allowed_genes=[Element.D, Element.B, Element.Q],
+        allowed_genes=[Element.C, Element.Q],
         max_lattice_length=10.0,
         input_beam=input_beam,
     )
@@ -71,7 +71,7 @@ if __name__ == "__main__":
     beam = input_beam(distgen_input)
     
     latgen_ga = ga_configure(
-        generations=100, 
+        generations=10, 
         genome_length=10,
         population_size=15,
         mutation_probability=0.1,
@@ -80,4 +80,5 @@ if __name__ == "__main__":
         output_dir=output_dir,
     )
     latgen_ga.run_ga(checkpoint_freq=1, deduplicate_output=False)
+    print(latgen_ga)
 

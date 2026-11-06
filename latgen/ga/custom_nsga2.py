@@ -15,6 +15,11 @@ class SeededNSGA2Generator(NSGA2Generator):
     """
     initial_population: list[list[float]] = Field(default_factory=list) # same type as Xopt source
 
+    # Genes to draw random replacements from when the initial population is exhausted before a
+    # population exists. Happens with deduplicate_output=True: duplicate genomes in the initial
+    # population are dropped and Xopt asks for replacements. None keeps the old behavior (raise).
+    refill_genes: Optional[list[float]] = None
+
     def _generate(self, n_candidates: int) -> list[dict]:
         if self.initial_population: # will only be True during initial pop generation
             if n_candidates > len(self.initial_population):
@@ -25,30 +30,39 @@ class SeededNSGA2Generator(NSGA2Generator):
             rows = self.initial_population[:n_candidates]
             self.initial_population = self.initial_population[n_candidates:] # this makes it empty for future runs
 
-            candidates = [ # same logic as parent
-                dict(zip(self.vocs.variable_names, individual))
-                for individual in rows
-            ]
-
             self._logger.debug( # similar logic as parent
-                f"loaded {n_candidates} initial candidates out of {len(self.initial_population)} initial candidates."
+                f"loaded {n_candidates} initial candidates, {len(self.initial_population)} remain "
                 f"(no population exists yet)"
             )
-            
-            for cand in candidates: # same logic as parent
-                cand["xopt_parent_generation"] = self.n_generations
-                cand["xopt_candidate_idx"] = self.n_candidates
-                self.n_candidates += 1
 
-            return candidates
+        elif not self.pop:
+            if not self.refill_genes:
+                raise RuntimeError(
+                    "The initial population has been exhausted before Xopt "
+                    "formed an evaluated population."
+                )
 
-        if not self.pop:
-            raise RuntimeError(
-                "The initial population has been exhausted before Xopt "
-                "formed an evaluated population."
+            n_genes = len(self.vocs.variable_names)
+            rows = np.random.choice(self.refill_genes, size=(n_candidates, n_genes)).tolist()
+
+            self._logger.debug(
+                f"drew {n_candidates} random replacement candidates (no population exists yet)"
             )
 
-        return super()._generate(n_candidates)
+        else:
+            return super()._generate(n_candidates)
+
+        candidates = [ # same logic as parent
+            dict(zip(self.vocs.variable_names, individual))
+            for individual in rows
+        ]
+
+        for cand in candidates: # same logic as parent
+            cand["xopt_parent_generation"] = self.n_generations
+            cand["xopt_candidate_idx"] = self.n_candidates
+            self.n_candidates += 1
+
+        return candidates
 
 
 class TwoPointCrossover(DummyCrossover):
@@ -93,8 +107,9 @@ class TwoPointCrossover(DummyCrossover):
         if genome_length < 2:
             return parent_a.copy(), parent_b.copy()
 
-        # select two random crossover points
-        pt1, pt2 = np.sort(np.random.choice(genome_length, 2, replace=False))
+        # select two random crossover points from 0..genome_length (inclusive),
+        # so the swapped chunk [pt1:pt2] can include the last gene
+        pt1, pt2 = np.sort(np.random.choice(genome_length + 1, 2, replace=False))
 
         c1 = parent_a.copy()
         c2 = parent_b.copy()

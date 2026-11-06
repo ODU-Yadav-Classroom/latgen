@@ -2,31 +2,39 @@
 """
 from __future__ import annotations
 
+import copy
 import os
+from concurrent.futures import ProcessPoolExecutor
 import numpy as np
+import pandas as pd
 from typing import Sequence, Optional
 from cheetah import ParticleBeam
 import torch
 from xopt import Evaluator, Xopt, VOCS
 from xopt.generators.ga.operators import CrossoverOperator, MutationOperator
 
-from latgen.optim.gradient import BEAM_OBSERVABLES, GradientOptimization
-from latgen.ga.genome import LatgenGenomeConfig
+from latgen.optim.bounded import BoundedOptimization, max_beam_size
+from latgen.optim.gradient import BEAM_OBSERVABLES, GradientOptimization, beam_loss, loss_scale
+from latgen.ga.genome import BEAM_SIZE_TOLERANCE, LatgenGenomeConfig
 from latgen.ga.custom_nsga2 import SeededNSGA2Generator
+from latgen.ga.lattice import apply_element_settings
 
-OBJECTIVES = {name: "MINIMIZE" for name in BEAM_OBSERVABLES} # TODO: mu_r = sqrt(mu_x^2 + mu_y^2)
+OBJECTIVES = {name: "MINIMIZE" for name in BEAM_OBSERVABLES}
+# spot_size = sqrt(sigma_x^2 + sigma_y^2), centroid = sqrt(mu_x^2 + mu_y^2)
+SPOT_CENTROID_OBJECTIVES = {"spot_size": "MINIMIZE", "centroid": "MINIMIZE"}
 
 class LatgenXoptGeneticAlgorithm:
     def __init__(
         self,
         epochs: int,
         genome_config: LatgenGenomeConfig,
-        optimizer: GradientOptimization,
+        optimizer: GradientOptimization | BoundedOptimization,
         crossover: CrossoverOperator,
         mutation: MutationOperator,
         output_dir: str | os.PathLike | None=None,
         objectives: dict[str, str] = OBJECTIVES,
         population_size: int = 50,
+        restarts: int = 1,
     ):
         """
         Parameters
@@ -35,8 +43,8 @@ class LatgenXoptGeneticAlgorithm:
             Number of epochs to run GA (i.e. number of generations to consider)
         genome_config: LatgenGenomeConfig
             configuration settings for each genome individual
-        optimizer: GradientOptimization
-            tony's optimizer class for inner optimization layer
+        optimizer: GradientOptimization | BoundedOptimization
+            optimizer for the inner optimization layer (element settings of one genome)
         crossover: CrossoverOpertaor
             Xopt GA crossover object
         mutation: MutationOperator
@@ -45,9 +53,14 @@ class LatgenXoptGeneticAlgorithm:
             (Xopt) Directory to save algorithm state and population history. The path actually
             written to, after expansion and collision avoidance, is `output_dir_resolved`.
         objectives: dict[str, str] = OBJECTIVES
-            currently only supports BEAM_OBSERVABLES from optim.gradient
+            any of BEAM_OBSERVABLES from optim.gradient, "spot_size", or "centroid"
+            (ie: SPOT_CENTROID_OBJECTIVES)
         population_size: int = 50
             population size of each generation
+        restarts: int = 1
+            starting points (initial element values) optimized per genome; the lowest-loss one
+            is its fitness. The optimum depends strongly on the start, so this makes a genome's
+            fitness much less noisy.
 
         Attributes
         -----
@@ -61,6 +74,7 @@ class LatgenXoptGeneticAlgorithm:
         self.crossover = crossover
         self.mutation = mutation
         self.pop_size = population_size
+        self.restarts = restarts
 
         self.xopt: Optional[Xopt] = None
 
@@ -70,13 +84,39 @@ class LatgenXoptGeneticAlgorithm:
         inputs: dict,
         genome_config: LatgenGenomeConfig,
         beam: ParticleBeam,
-        optimizer: GradientOptimization,
+        optimizer: GradientOptimization | BoundedOptimization,
+        restarts: int = 1,
     ) -> dict:
-        genome: Sequence[float] = [float(int(inputs[f"gene_{i}"])) for i in range(genome_config.genome_length)]
-        lattice = genome_config.to_randomized_lattice(genome)
+        genome: Sequence[float] = genome_config.decode_genome(inputs)
+        scale = loss_scale(beam)
 
-        # compute objective values
-        optim_lattice, _, ele_val_history = optimizer.optimize(lattice, beam)
+        limit = genome_config.max_beam_size
+        optim_lattice, best_key, best_size = None, None, None
+        for restart in range(restarts):
+            # seeded per genome (and restart), so re-evaluating a genome reproduces its fitness
+            lattice = genome_config.to_randomized_lattice(
+                genome, seed=genome_config.genome_seed(genome, restart)
+            )
+
+            if isinstance(optimizer, BoundedOptimization):
+                candidate, loss = optimizer.optimize(
+                    lattice, beam, genome_config.max_lattice_length, genome_config.min_lattice_length,
+                    max_beam_size=limit,
+                )
+            else:
+                # projection keeps parameters physical after every step
+                candidate, _, _ = optimizer.optimize(
+                    lattice, beam, projection=genome_config.constraint_projection
+                )
+                with torch.no_grad():
+                    loss = beam_loss(candidate.track(beam), scale).item()
+
+            # feasible restarts first (lowest loss), then the least oversized one
+            size = max_beam_size(candidate, beam)
+            feasible = limit is None or size <= limit * (1 + BEAM_SIZE_TOLERANCE)
+            key = (not feasible, loss if feasible else size)
+            if best_key is None or key < best_key:
+                optim_lattice, best_key, best_size = candidate, key, size
 
         # TODO: retrieve obj. values from optimizer instead of running beam again
         with torch.no_grad():
@@ -87,14 +127,24 @@ class LatgenXoptGeneticAlgorithm:
             name: float(abs(getattr(optim_beam, name)))
             for name in BEAM_OBSERVABLES
         }
+        # combined observables (always returned, so either objective set can be used)
+        vocs_objectives["spot_size"] = float(np.hypot(vocs_objectives["sigma_x"], vocs_objectives["sigma_y"]))
+        vocs_objectives["centroid"] = float(np.hypot(vocs_objectives["mu_x"], vocs_objectives["mu_y"]))
 
         # NOTE: passing additional metadata (this won't get processed by Xopt, but will get saved)
+        # read from the optimized lattice itself: the optimizer's value history is recorded
+        # before each step, so its last entry lags the lattice that produced the objectives.
         final_settings = {
-            ele: {param: val_history[-1] for param, val_history in params.items()}
-            for ele, params in ele_val_history.items()
+            ele.name: {param: p.item() for param, p in ele.named_parameters(recurse=False)}
+            for ele in optim_lattice.elements
         }
 
-        return vocs_objectives | final_settings
+        # total length and beam size are checked against LatgenGenomeConfig.xopt_constraints
+        return (
+            vocs_objectives
+            | {"lattice_length": optim_lattice.length.item(), "max_beam_size": best_size}
+            | final_settings
+        )
 
 
     @property
@@ -102,6 +152,7 @@ class LatgenXoptGeneticAlgorithm:
         return VOCS(
             variables=self.genome_config.xopt_variables, 
             objectives=self.objectives,
+            constraints=self.genome_config.xopt_constraints,
             )
 
 
@@ -109,15 +160,26 @@ class LatgenXoptGeneticAlgorithm:
     def xopt_evaluator(self) -> Evaluator:
         """ max_workers: Number of candidates to evaluate per xopt.step()
                 For GA, we want this to be the population size.
+            executor: at most one process per CPU, each with one torch thread. Otherwise
+                population_size processes x torch's default thread count oversubscribe the CPUs.
         """
+        executor = None
+        if self.pop_size > 1:
+            executor = ProcessPoolExecutor(
+                max_workers=min(self.pop_size, os.cpu_count() or 1),
+                initializer=torch.set_num_threads,
+                initargs=(1,),
+            )
         return Evaluator(
             function=self.evaluate_genome, 
             function_kwargs={
                 "genome_config": self.genome_config,
                 "beam": self.genome_config.input_beam,
                 "optimizer": self.optimizer,
+                "restarts": self.restarts,
             },
             max_workers=self.pop_size,
+            executor=executor,
             )
 
 
@@ -152,6 +214,8 @@ class LatgenXoptGeneticAlgorithm:
             checkpoint_freq=checkpoint_freq,
             checkpoint_file=checkpoint_file,
             deduplicate_output=deduplicate_output,
+            # replaces initial genomes that deduplication drops (instead of crashing)
+            refill_genes=[float(g) for g in self.genome_config.allowed_genes],
         )
 
         self.xopt = Xopt(
@@ -166,66 +230,68 @@ class LatgenXoptGeneticAlgorithm:
         return self.xopt
 
 
+    def candidate_from_row(self, row: pd.Series) -> dict:
+        """Rebuild a candidate (genome, initial + optimized lattice) from an Xopt data row."""
+        genome = self.genome_config.decode_genome(row)
+        lattice_rand = self.genome_config.to_randomized_lattice(genome)
+        lattice = apply_element_settings(copy.deepcopy(lattice_rand), row.to_dict())
+
+        return {
+            "genome": genome,
+            "spot_size": float(np.sqrt(row["sigma_x"]**2 + row["sigma_y"]**2)),
+            "centroid": float(np.sqrt(row["mu_x"]**2 + row["mu_y"]**2)),
+            "lattice_rand": lattice_rand,   # initial values the optimizer started from
+            "lattice": lattice,             # optimized values that produced the objectives
+            "settings": [row[name] for name in lattice.element_names],
+            }
+
+
+    def _best_candidate(self, score: pd.Series) -> dict | None:
+        if self.xopt is None:
+            return None
+        data = self.xopt.data
+        valid = data[~data["xopt_error"].astype(bool) & self.xopt.vocs.feasibility_data(data)["feasible"]]
+        if valid.empty:
+            return None
+        return self.candidate_from_row(valid.loc[score.loc[valid.index].idxmin()])
+
+
     def get_best_spot_size_candidate(self) -> dict | None:
         if self.xopt is None:
             return None
-        
-        X = self.xopt
-        df = X.data
-
-        spot_size = np.sqrt(df["sigma_x"]**2 + df["sigma_y"]**2)
-        best_idx = spot_size.idxmin()
-        best_row = df.loc[best_idx]
-
-        # reconstruct genome TODO: unpack final settings and cast it to the lattice elements
-        best_genome = [float(int(best_row[var])) for var in X.vocs.variable_names]
-        best_lattice = self.genome_config.to_randomized_lattice(best_genome)
-        best_settings = [best_row[name] for name in best_lattice.element_names]
-        best_spot_size = np.sqrt( best_row["sigma_x"]**2 + best_row["sigma_y"]**2 )
-        centroid = np.sqrt( best_row["mu_x"]**2 + best_row["mu_y"]**2 )
-
-        return {
-            "spot_size":best_spot_size, "centroid": centroid, 
-            "lattice_rand":best_lattice, "settings": best_settings
-            }
+        df = self.xopt.data
+        return self._best_candidate(np.sqrt(df["sigma_x"]**2 + df["sigma_y"]**2))
 
 
     def get_best_centroid_candidate(self) -> dict | None:
         if self.xopt is None:
             return None
-        
-        X = self.xopt
-        df = X.data
-
-        centroid = np.sqrt(df["mu_x"]**2 + df["mu_y"]**2)
-        best_idx = centroid.idxmin()
-        best_row = df.loc[best_idx]
-
-        # reconstruct genome TODO: unpack final settings and cast it to the lattice elements
-        best_genome = [float(int(best_row[var])) for var in X.vocs.variable_names]
-        best_lattice = self.genome_config.to_randomized_lattice(best_genome)
-        best_settings = [best_row[name] for name in best_lattice.element_names]
-        best_centroid = np.sqrt( best_row["mu_x"]**2 + best_row["mu_y"]**2 )
-        spot_size = np.sqrt( best_row["sigma_x"]**2 + best_row["sigma_y"]**2 )
-
-        return {
-            "spot_size":spot_size, "centroid": best_centroid, 
-            "lattice_rand":best_lattice, "settings": best_settings
-            }
+        df = self.xopt.data
+        return self._best_candidate(np.sqrt(df["mu_x"]**2 + df["mu_y"]**2))
 
 
-    def get_pareto_front_of_final_population(self):
-        # TODO: verify that this works; this is a skeleton function generated by AI
+    def get_pareto_front_of_final_population(self) -> pd.DataFrame | None:
+        """Feasible, non-dominated individuals of the final NSGA-II population
+        (variables + objectives + constraints)."""
         if self.xopt is None:
             return None
 
-        pareto_front_df = self.xopt.generator.population
-        best_genomes = []
-        for _, row in pareto_front_df.iterrows():
-            genome = [float(int(row[var])) for var in self.xopt.vocs.variable_names]
-            best_genomes.append(genome)
+        vocs = self.xopt.vocs
+        pop_df = pd.DataFrame(self.xopt.generator.pop)
+        pop_df = pop_df[vocs.feasibility_data(pop_df)["feasible"]].reset_index(drop=True)
+        front = non_dominated_mask(pop_df[vocs.objective_names].to_numpy())
+        columns = vocs.variable_names + vocs.objective_names + vocs.constraint_names
+        return pop_df.loc[front, columns].reset_index(drop=True)
 
-        return pareto_front_df[self.xopt.vocs.objective_names]
+
+def non_dominated_mask(F: np.ndarray) -> np.ndarray:
+    """Boolean mask of the rows of F (n_points, n_objectives; minimized) that no other row dominates."""
+    F = np.asarray(F, dtype=float)
+    mask = np.ones(len(F), dtype=bool)
+    for i in range(len(F)):
+        dominated_by = np.all(F <= F[i], axis=1) & np.any(F < F[i], axis=1)
+        mask[i] = not dominated_by.any()
+    return mask
 
 
 

@@ -5,9 +5,9 @@ description = "Lattice Generator Framework"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "xopt==2.7.0",
+    "xopt>=2.7.0",
     "cheetah-accelerator>=0.8.4",
-    "pymoo==0.6.2",
+    "pymoo>=0.6.2",
 ]
 
 [dependency-groups]
