@@ -67,6 +67,7 @@ def run_settings(run: NSGA2) -> dict:
     constraint limits, the evaluator and GA settings, and the beam energy."""
     problem, evaluator = run.problem, run.problem.evaluator
     return {
+        "algorithm": type(run).__name__, # NSGA2 or NSGA3
         "n_genes": problem.n_var,
         "genes": [gene.name for gene in problem.genes],
         "objectives": problem.objectives,

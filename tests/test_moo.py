@@ -315,6 +315,18 @@ def test_run_never_reevaluates_a_genome(tmp_path):
     assert len(res.opt) > 0
 
 
+def test_nsga3_uses_reference_directions(tmp_path):
+    problem = fake_problem() # 3 objectives
+    algorithm = setup_nsga2(problem, pop_size=8, n_gen=3, verbose=False, algorithm="nsga3")
+    run_nsga2(algorithm, tmp_path / "checkpoint.pkl")
+
+    assert type(algorithm).__name__ == "NSGA3"
+    assert algorithm.ref_dirs.shape == (6, 3) # Das-Dennis, 2 partitions: the most that fit in 8
+    assert len(algorithm.callback.data["X"]) == 3
+    with pytest.raises(ValueError, match="nsga2"):
+        setup_nsga2(fake_problem(), verbose=False, algorithm="spea2")
+
+
 def test_resume_matches_uninterrupted_run(tmp_path):
     checkpoint = tmp_path / "checkpoint.pkl"
     run(fake_problem(), 3, checkpoint)

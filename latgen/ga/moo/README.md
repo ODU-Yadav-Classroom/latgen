@@ -22,7 +22,7 @@ python scripts/moo_run.py templates/distgen30MeV.yaml full --resume --n-gen 150
 | `lattice.py` | `build_lattice()`: genome → float64 cheetah lattice with seeded random start values (drift lengths, element strengths). `fits()`. |
 | `problem.py` | `LatticeEvaluator` (fitness of one genome) and `LatticeProblem` (the pymoo problem, with a cache of every result). `DEFAULT_OBJECTIVES`; private helpers `_genome_seed`, `_beam_observables`, `_net_bend`, `_rigidity`. |
 | `operators.py` | `LatticeSampling` (uniform random genes) and `LatticeRepair` (fits genomes into `max_lattice_length`). |
-| `nsga2.py` | `setup_nsga2()`, `run_nsga2()` (checkpoints every generation), `load_checkpoint()`, `GenerationLog`. |
+| `nsga2.py` | `setup_nsga2()` (NSGA-II, or NSGA-III with `algorithm="nsga3"`), `run_nsga2()` (checkpoints every generation), `load_checkpoint()`, `GenerationLog`. |
 | `analysis.py` | Tables (`evaluations()`, `populations()`, `pareto_table()`), `best_candidate()`, `hypervolumes()`, plots, and `save_report()`, the same report as the Xopt `scripts/ga_run_analyze.py` (see "Report" below). |
 
 ## How a generation runs in pymoo
@@ -105,6 +105,10 @@ The Python functions have the Xopt names too (`pareto_table`, `plot_*`, `plot_ca
 
 ## How pymoo behaves (findings)
 
+- **NSGA-III** (`setup_nsga2(..., algorithm="nsga3")`, `moo_run.py --algorithm nsga3`) uses the same sampling, repair, crossover, mutation and duplicate handling as NSGA-II; only survival differs (reference directions instead of crowding distance). Reference directions are Das-Dennis, the finest even spacing that fits in the population (exactly `pop_size` for 2 objectives).
+- **pymoo's NSGA-III can't be checkpointed as is:** its default tournament function (`comp_by_cv_then_random`) is wrapped by a pymoo decorator that pickle can't save. `setup_nsga2` passes the same function through a plain wrapper (`_compare_by_cv_then_random`); the behavior is unchanged.
+- **Runs are reproducible on one machine, not across CPU types.** A lookup rerun on a Mac of an NSGA-II run made on NERSC matched for 3 generations, then kept the same survivors in a different order (from generation 4), and diverged after. Several genomes tie in an objective (centroid floored at 1e-8 m), and numpy's default sort isn't stable, with a different fast implementation per CPU type, so ties come out in a different order. Compare algorithms with runs made on the same machine and code.
+
 - **Duplicates:**
   - Offspring are compared with the current population and with each other. pymoo keeps generating (up to 100 tries) until it has enough unique offspring.
   - Earlier generations are not checked, hence our cache.
@@ -114,7 +118,7 @@ The Python functions have the Xopt names too (`pareto_table`, `plot_*`, `plot_ca
 - **`TwoPointCrossover`** picks cut points in 1..n−1 and swaps the middle chunk. Crossover is applied to 90 % of matings (pymoo's default `prob=0.9`).
 - **Population averages of an objective are not a progress measure.** NSGA-II keeps the population spread along the front, so an objective's average can rise while the front improves. The best value of each objective cannot get worse.
 - **Hypervolume can dip.** Once the front is larger than `pop_size`, survival truncates it by crowding distance and can drop non-dominated points. 
-- **Many objectives weaken NSGA-II.** The more objectives, the more likely a genome is to be non-dominated. In the smoke runs the whole population was on the front by generation 3, after which selection runs on crowding distance (spread) instead of dominance (quality). NSGA-III (reference directions) is designed for this case and should be a small change in `setup_nsga2`to implement.
+- **Many objectives weaken NSGA-II.** The more objectives, the more likely a genome is to be non-dominated. In the smoke runs the whole population was on the front by generation 3, after which selection runs on crowding distance (spread) instead of dominance (quality). NSGA-III (reference directions) is designed for this case: `--algorithm nsga3` (see below).
 
 ## Findings from smoke runs
 
@@ -157,5 +161,6 @@ Cost ≈ unique genomes evaluated × restarts × iterations × genome length / w
 - **`LatticeEvaluator`:** constraint values, net bend, and one real run (2 restarts × 5 L-BFGS iterations) for returned keys, float64, length limit and seeded reproducibility.
 - **Operators:** sampling draws only allowed `Gene` members; repair always fits and only swaps longer genes for the replacement.
 - **NSGA-II:** bad replacements rejected, no genome evaluated twice over a run, and resuming from a checkpoint gives the same population as an uninterrupted run.
+- **NSGA-III:** uses Das-Dennis reference directions, checkpoints (pickles), unknown algorithm names rejected.
 - **Hypervolume:** normalized values at the corners and middle of the box; infeasible points ignored.
 - **Report:** `evaluations` generation column, `populations` match the log, `pareto_table` is pymoo's final feasible front with the right `candidate_idx`, and `save_report` writes exactly the Xopt report's files.

@@ -1,4 +1,4 @@
-"""build pymoo NSGA-II algorithm for latgen
+"""build pymoo NSGA-II (or NSGA-III) algorithm for latgen
 
 Operators
 --------
@@ -9,6 +9,8 @@ Operators
  - Mutation: (pymoo) ChoiceRandomMutation, redraws a gene from the allowed genes (can redraw the same one)
  - Selection: (pymoo default) binary TournamentSelection
  - Survival: (pymoo default) RankAndCrowding, the core of NSGA-II. Feasible individuals rank first.
+   NSGA-III (algorithm="nsga3") keeps every operator above and only changes survival: the last front
+   is thinned by reference directions instead of crowding distance (better spread for 3+ objectives).
  - Duplicates: genomes are compared gene by gene (pymoo's default compares numeric distances,
    which do not exist for Gene). Repeats across generations are caught/cached by LatticeProblem.evaluations.
 
@@ -16,16 +18,20 @@ Operators
 """
 from __future__ import annotations
 
+import math
 import os
 import pickle
 from typing import Callable
 
 from pymoo.algorithms.moo.nsga2 import NSGA2
+from pymoo.algorithms.moo.nsga3 import NSGA3, comp_by_cv_then_random
 from pymoo.core.callback import Callback
 from pymoo.core.duplicate import ElementwiseDuplicateElimination
 from pymoo.core.result import Result
 from pymoo.operators.crossover.pntx import TwoPointCrossover
 from pymoo.operators.mutation.rm import ChoiceRandomMutation
+from pymoo.operators.selection.tournament import TournamentSelection
+from pymoo.util.ref_dirs import get_reference_directions
 
 from latgen.ga.moo.genes import Gene
 from latgen.ga.moo.lattice import fits
@@ -35,6 +41,21 @@ from latgen.ga.moo.problem import LatticeProblem
 
 def _same_genome(a, b) -> bool:
     return bool((a.X == b.X).all())
+
+
+def _compare_by_cv_then_random(pop, P, random_state=None, **kwargs):
+    """NSGA-III's default tournament (pymoo's comp_by_cv_then_random), as a plain function: pymoo's own
+    is wrapped by a decorator that pickle can't save, which would break every NSGA-III checkpoint."""
+    return comp_by_cv_then_random(pop, P, random_state=random_state, **kwargs)
+
+
+def _reference_directions(n_obj: int, pop_size: int):
+    """Das-Dennis reference directions for NSGA-III: the finest even spacing with at most pop_size
+    directions (pop_size directions for 2 objectives)."""
+    p = 1
+    while math.comb(p + n_obj, n_obj - 1) <= pop_size: # number of directions with p + 1 partitions
+        p += 1
+    return get_reference_directions("das-dennis", n_obj, n_partitions=p)
 
 
 class GenerationLog(Callback):
@@ -60,8 +81,9 @@ def setup_nsga2(
     replacement: Gene = Gene.C,
     seed: int | None = None,
     verbose: bool = True,
-) -> NSGA2:
-    """NSGA-II for a fixed n_gen generations, seeded by `seed` (default problem.evaluator.seed).
+    algorithm: str = "nsga2",
+) -> NSGA2 | NSGA3:
+    """NSGA-II (or NSGA-III) for a fixed n_gen generations, seeded by `seed` (default problem.evaluator.seed).
 
     Parameters
     -------
@@ -78,6 +100,9 @@ def setup_nsga2(
         GA seed (sampling, selection, crossover, mutation). Apart from the evaluator's seed, so GA runs
         with different seeds can share the same fitness for every genome.
     verbose: bool=True
+    algorithm: str = "nsga2"
+        "nsga2" or "nsga3". Both use the same operators; NSGA-III adds Das-Dennis reference
+        directions (see _reference_directions).
     """
     evaluator = problem.evaluator
 
@@ -91,8 +116,7 @@ def setup_nsga2(
     # set up algorithm
     k = len(problem.genes)
     p = 1.0 / problem.n_var if mutation_prob is None else mutation_prob
-    algorithm = NSGA2(
-        pop_size=pop_size,
+    operators = dict(
         sampling=LatticeSampling(),
         repair=LatticeRepair(replacement),
         crossover=TwoPointCrossover(),
@@ -100,8 +124,17 @@ def setup_nsga2(
         eliminate_duplicates=ElementwiseDuplicateElimination(cmp_func=_same_genome),
         callback=GenerationLog(),
     )
+    if algorithm == "nsga2":
+        ga = NSGA2(pop_size=pop_size, **operators)
+    elif algorithm == "nsga3":
+        ga = NSGA3(
+            ref_dirs=_reference_directions(problem.n_obj, pop_size), pop_size=pop_size,
+            selection=TournamentSelection(func_comp=_compare_by_cv_then_random), **operators,
+        )
+    else:
+        raise ValueError(f'algorithm must be "nsga2" or "nsga3", not {algorithm!r}.')
     seed = evaluator.seed if seed is None else seed
-    return algorithm.setup(problem, termination=("n_gen", n_gen), seed=seed, verbose=verbose)
+    return ga.setup(problem, termination=("n_gen", n_gen), seed=seed, verbose=verbose)
 
 
 def run_nsga2(algorithm: NSGA2, checkpoint: str | os.PathLike, map_fn: Callable = map) -> Result:

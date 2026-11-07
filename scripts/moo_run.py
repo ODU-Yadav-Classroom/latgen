@@ -95,6 +95,8 @@ def parse_args() -> argparse.Namespace:
                         help="continue from the run's checkpoint.pkl (problem settings come from the checkpoint)")
     parser.add_argument("--analyze-only", action="store_true",
                         help="skip the GA, rewrite the outputs and report/ from the run's checkpoint.pkl")
+    parser.add_argument("--algorithm", choices=("nsga2", "nsga3"), default="nsga2",
+                        help="nsga3: same operators, survival by reference directions (see nsga2.setup_nsga2)")
     parser.add_argument("--n-gen", type=int, default=100, help="total generations (on --resume: new total)")
     parser.add_argument("--pop-size", type=int, default=50)
     parser.add_argument("--n-genes", type=int, default=10, help="number of genes in a single genome lattice")
@@ -135,7 +137,8 @@ if __name__ == "__main__":
             algorithm.termination = MaximumGenerationTermination(args.n_gen) # update termination
     elif args.lookup:
         problem = LatticeProblem(enumeration.n_var, enumeration.genes, enumeration.evaluator, args.objectives)
-        algorithm = setup_nsga2(problem, args.pop_size, args.n_gen, args.mutation_prob, seed=args.ga_seed)
+        algorithm = setup_nsga2(problem, args.pop_size, args.n_gen, args.mutation_prob, seed=args.ga_seed,
+                                algorithm=args.algorithm)
     else:
         evaluator = LatticeEvaluator(
             beam=input_beam(args.distgen_input),
@@ -154,7 +157,8 @@ if __name__ == "__main__":
             evaluator=evaluator, 
             objectives=args.objectives
         )
-        algorithm = setup_nsga2(problem, args.pop_size, args.n_gen, args.mutation_prob, seed=args.ga_seed)
+        algorithm = setup_nsga2(problem, args.pop_size, args.n_gen, args.mutation_prob, seed=args.ga_seed,
+                                algorithm=args.algorithm)
 
     with open(os.path.join(output_dir, "settings.json"), "w") as f:
         json.dump(run_settings(algorithm), f, indent=2)
