@@ -7,7 +7,15 @@ import numpy as np
 import pytest
 import torch
 
-from latgen.ga.moo.analysis import hypervolumes
+from latgen.ga.moo.analysis import (
+    evaluations,
+    hypervolumes,
+    is_feasible,
+    pareto_table,
+    parse_genome,
+    populations,
+    save_report,
+)
 from latgen.ga.moo.consts import (
     ELEMENT_LENGTH,
     HV_REFERENCE,
@@ -46,6 +54,7 @@ def fake_result(genome) -> dict:
         "centroid": 1e-9 * (code % 7), # some below OBJECTIVE_FLOOR
         "max_beam_size": 1e-3 * (1 + n_dipoles),
         "net_bend": 0.1 * n_dipoles,
+        "lattice": build_lattice(genome, MAX_LATTICE_LENGTH, BRHO, seed=0), # not optimized
     }
 
 
@@ -168,8 +177,9 @@ def test_violations():
     evaluator = FakeEvaluator(beam=None, optimizer=None, max_lattice_length=1.0, max_beam_size=1e-3, max_net_bend=1e-3)
     G = evaluator.violations({"max_beam_size": 1e-3 * 1.01, "net_bend": -2e-3}) # beam size at its tolerance
 
-    assert evaluator.n_constraints == 2
-    assert G == pytest.approx([0.0, 1.0])
+    assert evaluator.n_constraints == 3 # evaluation succeeded, beam size, net bend
+    assert G == pytest.approx([0.0, 0.0, 1.0])
+    assert evaluator.violations({"error": "RuntimeError: nan"}) == [1.0, 1.0, 1.0] # failed: infeasible
 
 
 def test_unknown_objective():
@@ -190,13 +200,37 @@ def test_problem_F_and_G_match_results():
         assert g == pytest.approx(problem.evaluator.violations(expected))
 
 
-def test_problem_without_constraints():
+def test_problem_without_limits():
     problem = fake_problem(n_genes=2)
     out = {}
     problem._evaluate(as_genomes([Gene.Q, Gene.C]), out)
 
-    assert problem.n_ieq_constr == 0
-    assert "G" not in out
+    assert problem.n_ieq_constr == 1 # only "the evaluation succeeded"
+    assert out["G"].tolist() == [[0.0]]
+
+
+@dataclass(frozen=True)
+class FlakyEvaluator(LatticeEvaluator):
+    """Fails on every genome that starts with a dipole, through LatticeEvaluator's own error handling."""
+
+    def _evaluate(self, genome) -> dict:
+        if genome[0] is Gene.B:
+            raise RuntimeError("tracking gave nan")
+        return fake_result(genome)
+
+
+def test_failed_evaluation_does_not_stop_the_run(tmp_path):
+    evaluator = FlakyEvaluator(beam=None, optimizer=None, max_lattice_length=MAX_LATTICE_LENGTH)
+    problem = LatticeProblem(4, GENES, evaluator)
+    with pytest.warns(UserWarning, match="tracking gave nan"):
+        algorithm, _ = run(problem, 3, tmp_path / "checkpoint.pkl")
+
+    failed = [g for g, r in problem.evaluations.items() if r["error"]]
+    assert failed and all(g[0] is Gene.B for g in failed)
+    assert problem.evaluations[failed[0]] == {"error": "RuntimeError: tracking gave nan"}
+    assert not any(is_feasible(problem, problem.evaluations[g]) for g in failed)
+    assert all(parse_genome(g)[0] is not Gene.B for g in pareto_table(algorithm)["genome"])
+    assert evaluations(problem)["error"].notna().sum() == len(failed) # the failures are in evaluations.csv
 
 
 def test_problem_caches_results():
@@ -307,3 +341,46 @@ def test_hypervolumes_normalized():
     log.data["CV"] = [np.array([0.0]), np.array([0.0]), np.array([0.0]), np.array([1.0])]
 
     assert hypervolumes(log) == pytest.approx([1.0, 0.0, 0.25, 0.0]) # last: infeasible, ignored
+
+
+def test_evaluations_generation(tmp_path):
+    algorithm, _ = run(fake_problem(), 4, tmp_path / "checkpoint.pkl")
+    table = evaluations(algorithm.problem, algorithm.callback)
+
+    # cumulative count of genomes evaluated by each generation's end matches the log
+    assert table["generation"].value_counts().sort_index().cumsum().tolist() == algorithm.callback.data["n_evaluated"]
+
+
+def test_populations_match_log(tmp_path):
+    algorithm, _ = run(fake_problem(max_beam_size=2.5e-3), 4, tmp_path / "checkpoint.pkl")
+    pop, log = populations(algorithm), algorithm.callback
+
+    for gen, (X, CV) in enumerate(zip(log.data["X"], log.data["CV"]), start=1):
+        rows = pop[pop["generation"] == gen]
+        assert [parse_genome(g) for g in rows["genome"]] == [tuple(x) for x in X]
+        assert rows["feasible"].tolist() == (CV <= 0.0).tolist()
+
+
+def test_pareto_table_is_feasible_front(tmp_path):
+    algorithm, _ = run(fake_problem(max_beam_size=2.5e-3), 4, tmp_path / "checkpoint.pkl")
+    problem = algorithm.problem
+    table = pareto_table(algorithm)
+
+    genomes = [parse_genome(g) for g in table["genome"]]
+    assert {tuple(x) for x in algorithm.opt.get("X")} == set(genomes) # pymoo's own final front
+    assert all(is_feasible(problem, problem.evaluations[g]) for g in genomes)
+    assert [list(problem.evaluations)[i] for i in table["candidate_idx"]] == genomes
+    assert table["spot_size"].is_monotonic_increasing
+
+
+def test_save_report_writes_xopt_report_files(tmp_path, beam):
+    problem = fake_problem(n_genes=3)
+    problem.evaluator = FakeEvaluator(beam=beam.to(torch.float64), optimizer=None, max_lattice_length=MAX_LATTICE_LENGTH)
+    algorithm, _ = run(problem, 2, tmp_path / "checkpoint.pkl")
+    save_report(algorithm, tmp_path / "report", n_candidates=1)
+
+    assert sorted(p.name for p in (tmp_path / "report").iterdir()) == [
+        "best_centroid.json", "best_centroid_beam.png", "best_spot_size.json", "best_spot_size_beam.png",
+        "candidate_0.png", "diversity.png", "gene_composition.png", "hypervolume.png",
+        "objective_pairs.png", "objective_progress.png", "pareto.csv",
+    ]

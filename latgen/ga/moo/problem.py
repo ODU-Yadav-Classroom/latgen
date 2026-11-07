@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
@@ -81,11 +82,15 @@ class LatticeEvaluator:
 
     @property
     def n_constraints(self) -> int:
-        return (self.max_beam_size is not None) + (self.max_net_bend is not None)
+        # the first constraint is always on: the evaluation did not fail
+        return 1 + (self.max_beam_size is not None) + (self.max_net_bend is not None)
 
     def violations(self, result: dict) -> list[float]:
-        """returns pymoo G for Problem._evaluate(). <= 0 is feasible"""
-        G = []
+        """returns pymoo G for Problem._evaluate(). <= 0 is feasible. A failed evaluation (see
+        __call__) violates every constraint, so it is never feasible and ranks last."""
+        if result.get("error"):
+            return [1.0] * self.n_constraints
+        G = [0.0]
         if self.max_beam_size is not None:
             G.append(result["max_beam_size"] / (self.max_beam_size * (1 + BEAM_SIZE_TOLERANCE)) - 1.0)
         if self.max_net_bend is not None:
@@ -93,6 +98,15 @@ class LatticeEvaluator:
         return G
 
     def __call__(self, genome: Sequence[Gene]) -> dict:
+        """Exit beam values, constraint values and the optimized lattice of the best restart, and
+        "error": None. If the evaluation raises, only {"error": message}, so one failing genome
+        does not stop the run (like Xopt's xopt_error)."""
+        try:
+            return self._evaluate(genome) | {"error": None}
+        except Exception as e:
+            return {"error": f"{type(e).__name__}: {e}"}
+
+    def _evaluate(self, genome: Sequence[Gene]) -> dict:
         best_key, best_lattice, best_constraints = None, None, None
         for restart in range(self.restarts):
             # build lattice
@@ -172,9 +186,13 @@ class LatticeProblem(Problem):
         self.evaluations.update(zip(new, self.map_fn(self.evaluator, new)))
         scored = [self.evaluations[g] for g in genomes]
 
-        # record pymoo F, fitness values
-        out["F"] = np.maximum(np.array([[r[name] for name in self.objectives] for r in scored]), OBJECTIVE_FLOOR)
+        for genome in new:
+            if error := self.evaluations[genome].get("error"):
+                warnings.warn(f"evaluation of {'-'.join(g.name for g in genome)} failed: {error}")
+
+        # record pymoo F, fitness values (a failed evaluation has none: inf, it is infeasible anyway)
+        F = [[r.get(name, np.inf) for name in self.objectives] for r in scored]
+        out["F"] = np.maximum(np.array(F), OBJECTIVE_FLOOR)
 
         # record pymoo G, constraints
-        if self.n_ieq_constr:
-            out["G"] = np.array([self.evaluator.violations(r) for r in scored])
+        out["G"] = np.array([self.evaluator.violations(r) for r in scored])

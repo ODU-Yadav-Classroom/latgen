@@ -1,12 +1,19 @@
 """Run (or resume) the pymoo NSGA-II lattice search and write its outputs.
 
-Outputs in <out-root>/<run_name> (default .local/moo_runs/<run_name>):
+Outputs in <out-root>/<run_name> (default .local/moo_runs/<run_name>). An existing run is never
+overwritten: a run name that already has outputs needs --resume or --analyze-only.
+    settings.json     the run's settings (see analysis.run_settings), written before the GA starts
     checkpoint.pkl    algorithm after the last finished generation (resume with --resume)
-    evaluations.csv   every evaluated genome: exit beam values, constraints, optimized settings
+    evaluations.csv   every evaluated genome: generation, exit beam values, constraints, optimized settings
+    populations.csv   the surviving population after every generation
     generations.png   front size, new genomes, hypervolume, feasible share and gene share per generation
+    report/           the same report as scripts/ga_run_analyze.py (see analysis.save_report): plots,
+                      pareto.csv, best_spot_size.json / best_centroid.json and beam plots
+
+--analyze-only rewrites the outputs from an existing run's checkpoint, without running the GA.
 
 Defaults are the full run. A cheap local check:
-    python scripts/moo_run.py templates/distgen30MeV.yaml smoke --pop-size 8 --n-gen 5 --restarts 1 --iterations 50
+    python scripts/moo_run.py templates/distgen30MeV.yaml smoke --pop-size 8 --n-gen 5 --restarts 1 --optim-iterations 50
 
 Benchmarks: --lookup <enumeration.pkl> (from scripts/moo_enumerate.py) takes every fitness from an
 enumeration instead of optimizing, so the run takes seconds. Fitness is deterministic, so the GA visits
@@ -17,17 +24,21 @@ See latgen/ga/moo/README.md for the design.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import pickle
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import contextmanager
 
 import cheetah
+import matplotlib
 import torch
 from distgen import Generator
 from pymoo.termination.max_gen import MaximumGenerationTermination
 
-from latgen.ga.moo.analysis import evaluations, plot_generations
+matplotlib.use("Agg") # no display needed (ie: batch jobs)
+
+from latgen.ga.moo.analysis import evaluations, plot_generations, populations, run_settings, save_report
 from latgen.ga.moo.consts import MIN_DRIFT_LENGTH, OBSERVABLES
 from latgen.ga.moo.genes import Gene
 from latgen.ga.moo.nsga2 import load_checkpoint, run_nsga2, setup_nsga2
@@ -82,17 +93,19 @@ def parse_args() -> argparse.Namespace:
                         help="enumeration.pkl to look fitness up in; its problem settings are used, except --objectives")
     parser.add_argument("--resume", action="store_true",
                         help="continue from the run's checkpoint.pkl (problem settings come from the checkpoint)")
+    parser.add_argument("--analyze-only", action="store_true",
+                        help="skip the GA, rewrite the outputs and report/ from the run's checkpoint.pkl")
     parser.add_argument("--n-gen", type=int, default=100, help="total generations (on --resume: new total)")
     parser.add_argument("--pop-size", type=int, default=50)
-    parser.add_argument("--n-genes", type=int, default=5, help="number of genes in a single genome lattice")
+    parser.add_argument("--n-genes", type=int, default=10, help="number of genes in a single genome lattice")
     parser.add_argument("--genes", nargs="+", choices=[g.name for g in Gene], default=[g.name for g in GENES],
                         help="allowed genes, ie: --genes C Q")
     parser.add_argument("--objectives", nargs="+", choices=OBSERVABLES, default=list(DEFAULT_OBJECTIVES),
                         help="ie: --objectives sigma_x sigma_y centroid")
     parser.add_argument("--mutation-prob", type=float, default=None, help="per-gene change probability, default 1/genome-length")
-    parser.add_argument("--iterations", type=int, default=300, help="L-BFGS iterations per restart")
+    parser.add_argument("--optim-iterations", type=int, default=300, help="L-BFGS iterations per restart")
     parser.add_argument("--restarts", type=int, default=8, help="starting points per genome, the best one is its fitness")
-    parser.add_argument("--max-lattice-length", type=float, default=10.0, help="m")
+    parser.add_argument("--max-lattice-length", type=float, default=20.0, help="m")
     parser.add_argument("--min-lattice-length", type=float, default=0.0, help="m")
     parser.add_argument("--min-drift-length", type=float, default=MIN_DRIFT_LENGTH, help="m")
     parser.add_argument("--max-beam-size", type=float, default=5e-3, help="m, 0 for no limit")
@@ -107,6 +120,8 @@ def parse_args() -> argparse.Namespace:
 if __name__ == "__main__":
     args = parse_args()
     output_dir = os.path.join(args.out_root, args.run_name)
+    if os.path.isdir(output_dir) and os.listdir(output_dir) and not (args.resume or args.analyze_only):
+        raise SystemExit(f"{output_dir} already has a run: use --resume, --analyze-only or another run_name.")
     os.makedirs(output_dir, exist_ok=True)
     checkpoint = os.path.join(output_dir, "checkpoint.pkl")
 
@@ -114,16 +129,17 @@ if __name__ == "__main__":
         with open(args.lookup, "rb") as f:
             enumeration = pickle.load(f)
 
-    if args.resume:
+    if args.resume or args.analyze_only:
         algorithm = load_checkpoint(checkpoint)
-        algorithm.termination = MaximumGenerationTermination(args.n_gen) # update termination
+        if args.resume:
+            algorithm.termination = MaximumGenerationTermination(args.n_gen) # update termination
     elif args.lookup:
         problem = LatticeProblem(enumeration.n_var, enumeration.genes, enumeration.evaluator, args.objectives)
         algorithm = setup_nsga2(problem, args.pop_size, args.n_gen, args.mutation_prob, seed=args.ga_seed)
     else:
         evaluator = LatticeEvaluator(
             beam=input_beam(args.distgen_input),
-            optimizer=BoundedOptimization(iterations=args.iterations),
+            optimizer=BoundedOptimization(iterations=args.optim_iterations),
             max_lattice_length=args.max_lattice_length,
             min_lattice_length=args.min_lattice_length,
             min_drift_length=args.min_drift_length,
@@ -140,15 +156,24 @@ if __name__ == "__main__":
         )
         algorithm = setup_nsga2(problem, args.pop_size, args.n_gen, args.mutation_prob, seed=args.ga_seed)
 
-    if args.lookup:
-        res = run_nsga2(algorithm, checkpoint, map_fn=lambda _, genomes: [enumeration.evaluations[g] for g in genomes])
-    else:
-        with evaluator_pool(algorithm.problem.evaluator, args.workers) as map_fn:
-            res = run_nsga2(algorithm, checkpoint, map_fn=map_fn)
+    with open(os.path.join(output_dir, "settings.json"), "w") as f:
+        json.dump(run_settings(algorithm), f, indent=2)
 
-    problem = algorithm.problem
-    evaluations(problem).to_csv(os.path.join(output_dir, "evaluations.csv"), index=False)
-    plot_generations(algorithm.callback, problem.genes, os.path.join(output_dir, "generations.png"))
-    print(f"{len(problem.evaluations)} genomes evaluated, Pareto front of the final population:")
-    for x, f in zip(res.opt.get("X"), res.opt.get("F")):
-        print("  " + "-".join(g.name for g in x), dict(zip(problem.objectives, f.round(8))))
+    if args.lookup and not args.analyze_only:
+        run_nsga2(algorithm, checkpoint, map_fn=lambda _, genomes: [enumeration.evaluations[g] for g in genomes])
+    elif not args.analyze_only:
+        with evaluator_pool(algorithm.problem.evaluator, args.workers) as map_fn:
+            run_nsga2(algorithm, checkpoint, map_fn=map_fn)
+
+    problem, log = algorithm.problem, algorithm.callback
+    evaluations(problem, log).to_csv(os.path.join(output_dir, "evaluations.csv"), index=False)
+    populations(algorithm).to_csv(os.path.join(output_dir, "populations.csv"), index=False)
+    plot_generations(log, problem.genes, os.path.join(output_dir, "generations.png"))
+    pareto = save_report(algorithm, os.path.join(output_dir, "report"))
+
+    print(f"\n=== {output_dir}: {len(log.data['X'])} generations, {len(problem.evaluations)} genomes evaluated")
+    print("final non-dominated candidates:")
+    columns = dict.fromkeys(["candidate_idx", "genome", *problem.objectives, "spot_size", "centroid", "total_length"])
+    print(pareto[list(columns)]
+          .to_string(float_format=lambda x: f"{x:.3e}"))
+    print(f"\nreport written to {os.path.join(output_dir, 'report')}")
