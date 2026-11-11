@@ -32,3 +32,4 @@ Osprey (2026.6.2) runs on Claude Code: Python >= 3.11, [uv](https://docs.astral.
 
 Notes:
 * Use `osprey claude chat`, not bare `claude`
+* The `agent/` directory has all the setup; this makes this a monorepo
