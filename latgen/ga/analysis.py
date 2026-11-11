@@ -126,7 +126,7 @@ class GARun:
         return cls(
             data,
             populations,
-            json.loads(X.vocs.to_json()),
+            json.loads(X.vocs.model_dump_json()),
             decode or nearest_gene_decoder(),
         )
 
