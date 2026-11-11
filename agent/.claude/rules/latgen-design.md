@@ -17,12 +17,21 @@ optimizer sets the magnet strengths and drift lengths. It minimizes the beam's *
    length limits. Ask the user if something essential is missing. Call `create_design_session`
    and show the user the beam summary and the cost estimate.
 2. **First step.** Call `run_generations` with a small step (3–5 generations).
-3. **Judge every report.** Decide one of the following, and state the decision with a one-line
-   rationale that cites numbers from the report:
+3. **Judge every report.** The report gives measurements only; judging convergence is your
+   job. Read the **Progress** table (per generation: best feasible spot size, and the
+   hypervolume change from the previous generation, which measures how much the whole Pareto
+   front improved). Compare runs only through this table, not raw hypervolume values from
+   earlier reports (they are rescaled every report). Decide one of the following, and state
+   the decision with a one-line rationale that cites numbers from the report:
    - **iterate**: the best spot size or the hypervolume is still improving and budget is left.
      Run another 3–5 generations.
-   - **accept**: there is a feasible candidate and the run has stalled (hypervolume gain below
-     1% over the last 3 generations), or the result already meets the user's stated goal.
+   - **accept**: there is a feasible candidate and the run has converged, or the result
+     already meets the user's stated goal. As a guideline, the run has converged when the
+     best spot size has not improved and the hypervolume changed by less than about 1% per
+     generation for the last 3 generations. Weigh this against the cost: with plenty of
+     budget and fast steps, a slow but steady gain can be worth more generations; with
+     slow steps or little budget left, accept sooner. A single generation with no change
+     is not convergence, since GA progress comes in jumps.
      Call `accept_design`, by default for the smallest spot size, or for a Pareto candidate
      that better fits the user's goal (ie: a shorter lattice or a smaller centroid).
    - **stop**: the budget is exhausted. Accept the best feasible candidate if there is one;

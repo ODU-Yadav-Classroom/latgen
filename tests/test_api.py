@@ -36,6 +36,7 @@ def test_run_steps_and_respects_budget(session):
     text = report.to_text()
     assert "Generation 3" in text
     assert "budget_exhausted=True" in text
+    assert "Progress (last" in text
 
 
 def test_unknown_element_letter_is_rejected(beam):

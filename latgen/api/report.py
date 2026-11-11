@@ -14,15 +14,14 @@ from xopt import Xopt
 
 from latgen.ga.analysis import GARun, hypervolume_history, pareto_table
 
-# The run counts as stalled when the hypervolume grew less than STALL_TOLERANCE
-# (relative) over the last STALL_WINDOW generations
-STALL_WINDOW = 3
-STALL_TOLERANCE = 0.01
+# generations of history shown by to_text(). Whether the run has converged is left to the
+# agent (see agent/.claude/rules/latgen-design.md); the report only gives the trend.
+HISTORY_ROWS = 5
 
 
 @dataclass
 class StepReport:
-    """State of a GA run after a step
+    """State of a GA run after a step: measurements only, no accept / iterate verdict
 
     Attributes:
         generation: generations completed so far
@@ -33,8 +32,10 @@ class StepReport:
         best_spot_size: smallest feasible spot size seen so far (m), None if none are feasible
         best_centroid: smallest feasible centroid seen so far (m), None if none are feasible
         hypervolume: hypervolume of each generation (only comparable within this report)
-        hypervolume_gain: relative hypervolume gain over the last STALL_WINDOW generations,
-            None while there are not enough generations
+        history: per generation: best feasible spot size in the population (m, NaN if
+            none) and relative hypervolume change from the previous generation (NaN if
+            undefined). Computed from one consistent hypervolume, so use it rather than
+            comparing hypervolume values between reports
         pareto: non-dominated, feasible candidates of the current population
     """
 
@@ -46,16 +47,12 @@ class StepReport:
     best_spot_size: float | None
     best_centroid: float | None
     hypervolume: list[float]
-    hypervolume_gain: float | None
+    history: pd.DataFrame
     pareto: pd.DataFrame
 
     @property
     def no_feasible(self) -> bool:
         return self.best_spot_size is None
-
-    @property
-    def stalled(self) -> bool:
-        return self.hypervolume_gain is not None and self.hypervolume_gain < STALL_TOLERANCE
 
     @property
     def budget_exhausted(self) -> bool:
@@ -67,18 +64,27 @@ class StepReport:
         def fmt(value: float | None) -> str:
             return "n/a" if value is None else f"{value:.3e}"
 
-        gain = "n/a" if self.hypervolume_gain is None else f"{self.hypervolume_gain:+.1%}"
         lines = [
             f"Generation {self.generation} ({self.n_evaluated} candidates evaluated, "
             f"step took {self.elapsed_s:.0f} s, {self.generations_left} generations left in budget)",
             f"Feasible fraction of population: {self.feasible_fraction:.0%}",
             f"Best feasible spot size: {fmt(self.best_spot_size)} m, "
             f"best feasible centroid: {fmt(self.best_centroid)} m",
-            f"Hypervolume gain over last {STALL_WINDOW} generations: {gain}",
-            f"Flags: stalled={self.stalled}, no_feasible={self.no_feasible}, "
-            f"budget_exhausted={self.budget_exhausted}",
-            "Pareto front (best spot sizes first):",
+            f"Flags: no_feasible={self.no_feasible}, budget_exhausted={self.budget_exhausted}",
+            f"Progress (last {HISTORY_ROWS} generations):",
         ]
+        if self.history.empty:
+            lines.append("  (no feasible candidates yet)")
+        else:
+            recent = self.history.tail(HISTORY_ROWS).copy()
+            recent["best_spot_size"] = recent["best_spot_size"].map(
+                lambda v: "n/a" if pd.isna(v) else f"{v:.3e}"
+            )
+            recent["hypervolume_change"] = recent["hypervolume_change"].map(
+                lambda v: "n/a" if pd.isna(v) else f"{v:+.1%}"
+            )
+            lines.append(recent.to_string(index=False))
+        lines.append("Pareto front (best spot sizes first):")
         if self.pareto.empty:
             lines.append("  (no feasible candidates)")
         else:
@@ -99,15 +105,21 @@ def build_report(xopt: Xopt, generations_left: int, elapsed_s: float) -> StepRep
 
     if valid.empty:
         hypervolume: list[float] = []
+        history = pd.DataFrame()
         pareto = pd.DataFrame()
     else:
-        hypervolume = hypervolume_history(run).tolist()
+        hv = hypervolume_history(run)
+        hypervolume = hv.tolist()
+        best_spot_by_gen = run.valid_populations.groupby("xopt_generation")["spot_size"].min()
+        history = pd.DataFrame(
+            {
+                "generation": hv.index,
+                "best_spot_size": best_spot_by_gen.reindex(hv.index).to_numpy(),
+                # 0 -> NaN: no change is defined after a generation with no feasible candidates
+                "hypervolume_change": (hv / hv.shift(1).replace(0.0, float("nan")) - 1).to_numpy(),
+            }
+        )
         pareto = pareto_table(run)
-
-    gain = None
-    if len(hypervolume) > STALL_WINDOW:
-        before, now = hypervolume[-1 - STALL_WINDOW], hypervolume[-1]
-        gain = (now - before) / max(before, 1e-12)
 
     return StepReport(
         generation=run.n_generations,
@@ -118,6 +130,6 @@ def build_report(xopt: Xopt, generations_left: int, elapsed_s: float) -> StepRep
         best_spot_size=best_spot,
         best_centroid=best_centroid,
         hypervolume=hypervolume,
-        hypervolume_gain=gain,
+        history=history,
         pareto=pareto,
     )
