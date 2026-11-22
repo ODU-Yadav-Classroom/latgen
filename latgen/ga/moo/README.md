@@ -24,6 +24,7 @@ python scripts/moo_run.py templates/distgen30MeV.yaml full --resume --n-gen 150
 | `operators.py` | `LatticeSampling` (uniform random genes) and `LatticeRepair` (fits genomes into `max_lattice_length`). |
 | `nsga2.py` | `setup_nsga2()` (NSGA-II, or NSGA-III with `algorithm="nsga3"`), `run_nsga2()` (checkpoints every generation), `load_checkpoint()`, `GenerationLog`. |
 | `analysis.py` | Tables (`evaluations()`, `populations()`, `pareto_table()`), `best_candidate()`, `hypervolumes()`, plots, and `save_report()`, the same report as the Xopt `scripts/ga_run_analyze.py` (see "Report" below). |
+| `chicane.py` | The chicane (bunch-compression) problem, built on top of moo. Run with `scripts/chicane_run.py`; design, findings and limitations in [`chicane.md`](chicane.md). |
 
 ## How a generation runs in pymoo
 

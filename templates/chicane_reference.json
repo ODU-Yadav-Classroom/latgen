@@ -1,7 +1,7 @@
 {
     "version": "cheetah-0.8",
     "title": "reference_chicane",
-    "info": "Hand built chicane to compare with GA outputs. 4 drifts, 4 bends, +θ, −θ, −θ, +θ, drifts equal, sector bend",
+    "info": "Hand built chicane to compare with GA outputs. 4 drifts, 4 bends, +θ, −θ, −θ, +θ, drifts equal, rectangle bend",
     "root": "reference_chicane",
     "elements": {
         "B1": ["Dipole", {"tracking_method": "linear", "length": 0.10, "angle": 0.20, "k1": 0.0, "dipole_e1": 0.10, "dipole_e2": 0.10, "tilt": 0.0, "gap": 0.0, "gap_exit": 0.0, "fringe_integral": 0.0, "fringe_integral_exit": 0.0, "fringe_at": "both", "fringe_type": "linear_edge", "metadata": {}}],
