@@ -1,0 +1,59 @@
+# distgen30MeV.yaml with a linear energy chirp, the input beam for the chicane problem (scripts/chicane_run.py).
+# load with latgen.ga.moo.chicane.chirped_beam 
+
+# species
+species: electron
+n_particle: 10000
+total_charge: {value: 5.0, units: pC}
+random:
+  type: hammersley
+
+# starting coordinates
+start:
+  type: time
+  tstart: {value: 0.0, units: s}
+
+# transverse distribution (off-centered)
+x_dist:
+  type: gaussian
+  avg_x: {value: 0.2, units: mm}
+  sigma_x: {value: 0.4, units: mm}
+  n_sigma_cutoff: 3
+
+y_dist:
+  type: gaussian
+  avg_y: {value: 0.2, units: mm}
+  sigma_y: {value: 0.4, units: mm}
+  n_sigma_cutoff: 3
+
+# longitudinal distribution
+z_dist:
+  type: gaussian
+  sigma_z: {value: 100.0, units: um}
+  n_sigma_cutoff: 3.0
+
+pz_dist:
+  type: uniform
+  avg_pz: {value: 30.0, units: MeV/c}
+  sigma_pz: {value: 15.0, units: keV/c}
+
+# Transverse X distribution (emittance_n = sigma_x * sigma_px = 5 um rad)
+px_dist:
+  type: gaussian
+  sigma_px: {value: 0.05, units: MeV/c}
+  n_sigma_cutoff: 3.0
+
+# Transverse Y distribution (emittance_n = sigma_y * sigma_py = 5 um rad)
+py_dist:
+  type: gaussian
+  sigma_py: {value: 0.05, units: MeV/c}
+  n_sigma_cutoff: 3.0
+
+# energy chirp transformation: pz += shear_coefficient * (z - <z>).
+# -0.3 MeV/c per mm at 30 MeV/c = chirp of h = +10 1/m in cheetah coords
+transforms:
+  order: [chirp]
+  chirp:
+    type: shear z:pz
+    shear_coefficient: {value: -0.3, units: MeV/c/mm}
+    origin: centroid
