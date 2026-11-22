@@ -24,7 +24,8 @@ from latgen.ga.moo.analysis import (
     best_candidate, evaluations, parse_genome, plot_candidate, plot_generations, populations, run_settings, save_report,
 )
 from latgen.ga.moo.chicane import (
-    CHICANE_OBJECTIVES, CHICANE_OBSERVABLES, ChicaneEvaluator, ChicaneOptimization, ChicaneProblem, chirped_beam,
+    CHICANE_OBJECTIVES, CHICANE_OBSERVABLES, ChicaneEvaluator, ChicaneGenerationLog, ChicaneOptimization,
+    ChicaneProblem, chirped_beam,
 )
 from latgen.ga.moo.consts import MIN_DRIFT_LENGTH
 from latgen.ga.moo.genes import Gene
@@ -83,12 +84,14 @@ if __name__ == "__main__":
         problem = ChicaneProblem(args.n_genes, [Gene[name] for name in args.genes], evaluator, args.objectives)
         algorithm = setup_nsga2(problem, args.pop_size, args.n_gen, args.mutation_prob, seed=args.ga_seed,
                                 algorithm=args.algorithm)
+        algorithm.callback = ChicaneGenerationLog() # the GA sees log10 objectives; the log keeps metres
 
     beam = algorithm.problem.evaluator.beam
     settings = run_settings(algorithm) | {
         "distgen_input": args.distgen_input,
         "sigma_tau_in_m": beam.sigma_tau.item(),
         "chirp_1_per_m": beam.cov_taup.item() / beam.sigma_tau.item() ** 2,
+        "ga_objectives": "log10",
     }
     with open(os.path.join(output_dir, "settings.json"), "w") as f:
         json.dump(settings, f, indent=2)

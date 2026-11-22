@@ -57,6 +57,11 @@ The inner optimizer turns all objectives into one loss, so it decides the trade-
 The same R56 ($\approx -2\theta^2\cdot L$) can come from a small $\theta$ with long drifts or from a large $\theta$ with a short chicane. Small $\theta$ is preferred because it means less synchrotron radiation and less emittance growth, but this isn't accounted for in my code yet (especially since Cheetah is a linear tracking code). I do have it record `projected_emittance_x` (sanity check for no radiation in linear optics) and `bend_strength = sum(theta^2/L)` (prop to energy loss in SR)
 - Both are optional GA objectives (`--objectives ... bend_strength`). As GA objectives they only choose between genomes, not between $\theta$ and drift length inside one genome.
 
+### 8. GA objectives in log10
+`ChicaneProblem` hands pymoo `log10(F)`. The objectives span orders of magnitude (centroid ~1e-7 to 1e-3 m, $\sigma_\tau$ only ~45 to 100 µm), and both NSGA-II's crowding distance and NSGA-III's normalization are linear, so in metres the widest objective decides the spread and $\sigma_\tau$ barely counts. In log10 a relative change counts the same in every objective. Dominance (which genomes are on the front) is unchanged and only the spread/niching along the front changes.
+- `ChicaneGenerationLog` (set in `chicane_run.py` after `setup_nsga2`) stores the population's objectives back in metres, so `analysis.py` (hypervolume, plots, report) is unchanged. pymoo's own `pop.get("F")` and the checkpoint's population are in log10.
+- This also makes `bend_strength` (1/m) comparable to the other objectives in the GA, but it is still outside the hypervolume box.
+
 
 ## Limitations
 

@@ -2,7 +2,8 @@
 - chirped_beam: distgen input (templates/distgen30MeV_chirped.yaml)
 - ChicaneDipole: dipole whose faces stay at angle/2 while its angle changes
 - ChicaneOptimization: BoundedOptimization that also shortens the bunch and keeps the line straight
-- ChicaneEvaluator, ChicaneProblem: add sigma_tau, projected_emittance_x and bend_strength to the results / objectives
+- ChicaneEvaluator, ChicaneProblem: add sigma_tau, projected_emittance_x and bend_strength to the results / objectives;
+  the GA compares log10 objectives (ChicaneGenerationLog keeps the log in metres for analysis.py)
 """
 from __future__ import annotations
 
@@ -11,12 +12,14 @@ from dataclasses import dataclass
 from typing import Sequence
 
 import cheetah
+import numpy as np
 import torch
 from distgen import Generator
 from torch.func import functional_call
 
 from latgen.ga.moo.consts import OBSERVABLES
 from latgen.ga.moo.genes import Gene
+from latgen.ga.moo.nsga2 import GenerationLog
 from latgen.ga.moo.problem import LatticeEvaluator, LatticeProblem
 from latgen.optim.bounded import (
     BoundedOptimization,
@@ -209,7 +212,9 @@ class ChicaneEvaluator(LatticeEvaluator):
 
 
 class ChicaneProblem(LatticeProblem):
-    """LatticeProblem that also allows the chicane observables as objectives (CHICANE_OBSERVABLES)."""
+    """LatticeProblem that also allows the chicane observables as objectives (CHICANE_OBSERVABLES), and hands
+    pymoo log10 objectives. Pareto dominance is unchanged.
+    """
 
     def __init__(
         self,
@@ -223,3 +228,17 @@ class ChicaneProblem(LatticeProblem):
         
         super().__init__(n_genes, genes, evaluator, objectives=[OBSERVABLES[0]] * len(objectives))
         self.objectives = list(objectives)
+
+    def _evaluate(self, X, out, *args, **kwargs):
+        super()._evaluate(X, out, *args, **kwargs)
+        out["F"] = np.log10(out["F"]) # F is already >= OBJECTIVE_FLOOR > 0 (a failed evaluation stays inf)
+
+
+class ChicaneGenerationLog(GenerationLog):
+    """GenerationLog that stores the population's objectives in metres again (ChicaneProblem hands pymoo
+    log10 values), so analysis.py (ie: hypervolumes, which takes its own log10) works unchanged.
+    Replace the log after setup_nsga2: algorithm.callback = ChicaneGenerationLog()"""
+
+    def notify(self, algorithm):
+        super().notify(algorithm)
+        self.data["F"][-1] = 10.0 ** self.data["F"][-1]

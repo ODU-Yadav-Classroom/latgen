@@ -9,14 +9,17 @@ from torch.func import functional_call
 from latgen.ga.moo.chicane import (
     ChicaneDipole,
     ChicaneEvaluator,
+    ChicaneGenerationLog,
     ChicaneOptimization,
     ChicaneProblem,
     bend_strength,
     chirped_beam,
     with_chicane_dipoles,
 )
+from latgen.ga.moo.analysis import hypervolumes
 from latgen.ga.moo.genes import Gene
 from latgen.ga.moo.lattice import build_lattice
+from latgen.ga.moo.nsga2 import setup_nsga2
 from latgen.ga.moo.problem import _net_bend
 from latgen.optim.bounded import BoundedOptimization
 
@@ -134,11 +137,27 @@ def test_problem_objectives(beam):
     assert problem.objectives == ["sigma_x", "sigma_tau", "bend_strength"] and problem.n_obj == 3
     with pytest.raises(ValueError, match="Unknown objectives"):
         ChicaneProblem(3, [Gene.B, Gene.Q], evaluator, objectives=["sigma_x", "bunch"])
-    # F columns follow the objectives
     problem.map_fn = map
     X = np.array([[Gene.B, Gene.Q, Gene.B]], dtype=object)
     out = {}
     problem._evaluate(X, out)
     result = problem.evaluations[(Gene.B, Gene.Q, Gene.B)]
-    assert out["F"][0, 1] == pytest.approx(max(result["sigma_tau"], 1e-8))
-    assert out["F"][0, 2] == pytest.approx(max(result["bend_strength"], 1e-8))
+    # F columns follow the objectives, in log10
+    assert out["F"][0, 1] == pytest.approx(np.log10(max(result["sigma_tau"], 1e-8)))
+    assert out["F"][0, 2] == pytest.approx(np.log10(max(result["bend_strength"], 1e-8)))
+
+
+@pytest.mark.parametrize("algorithm", ["nsga2", "nsga3"])
+def test_ga_log_keeps_metres(beam, algorithm):
+    """The GA sees log10 objectives; ChicaneGenerationLog stores metres, so analysis.py works unchanged."""
+    problem = ChicaneProblem(3, [Gene.B, Gene.Q, Gene.C], make_evaluator(beam))
+    ga = setup_nsga2(problem, pop_size=6, n_gen=2, seed=0, verbose=False, algorithm=algorithm)
+    ga.callback = ChicaneGenerationLog()
+    while ga.has_next():
+        ga.next()
+    log = ga.callback
+    assert len(log.data["F"]) == 2
+    for x, f in zip(ga.pop.get("X"), log.data["F"][-1]):
+        result = problem.evaluations[tuple(x)]
+        assert f == pytest.approx([max(result[name], 1e-8) for name in problem.objectives])
+    assert np.all((hypervolumes(log) >= 0.0) & (hypervolumes(log) <= 1.0))
