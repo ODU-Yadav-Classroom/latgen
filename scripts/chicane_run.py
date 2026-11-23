@@ -52,6 +52,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--min-drift-length", type=float, default=MIN_DRIFT_LENGTH, help="m")
     parser.add_argument("--max-beam-size", type=float, default=5e-3, help="m")
     parser.add_argument("--max-net-bend", type=float, default=1e-3, help="rad, |summed dipole angles| (straight line)")
+    parser.add_argument("--max-dispersion", type=float, default=None,
+                        help="limit on |R16| (m) and |R26| (rad) in the inner loss, default none")
+    parser.add_argument("--bend-weight", type=float, default=0.0,
+                        help="weight (m) of bend_strength in the inner log loss (prefer small bends), default 0")
     parser.add_argument("--seed", type=int, default=0, help="seeds the evaluator, and the GA unless --ga-seed is given")
     parser.add_argument("--ga-seed", type=int, default=None)
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
@@ -73,7 +77,10 @@ if __name__ == "__main__":
     else:
         evaluator = ChicaneEvaluator(
             beam=chirped_beam(args.distgen_input),
-            optimizer=ChicaneOptimization(iterations=args.optim_iterations, max_net_bend=args.max_net_bend),
+            optimizer=ChicaneOptimization(
+                iterations=args.optim_iterations, max_net_bend=args.max_net_bend,
+                max_dispersion=args.max_dispersion, bend_weight=args.bend_weight,
+            ),
             max_lattice_length=args.max_lattice_length,
             min_drift_length=args.min_drift_length,
             max_beam_size=args.max_beam_size,
@@ -92,6 +99,8 @@ if __name__ == "__main__":
         "sigma_tau_in_m": beam.sigma_tau.item(),
         "chirp_1_per_m": beam.cov_taup.item() / beam.sigma_tau.item() ** 2,
         "ga_objectives": "log10",
+        "max_dispersion": algorithm.problem.evaluator.optimizer.max_dispersion,
+        "bend_weight": algorithm.problem.evaluator.optimizer.bend_weight,
     }
     with open(os.path.join(output_dir, "settings.json"), "w") as f:
         json.dump(settings, f, indent=2)
@@ -119,6 +128,6 @@ if __name__ == "__main__":
         plt.close(fig)
 
     print(f"\n=== {output_dir}: {len(log.data['X'])} generations, {len(problem.evaluations)} genomes evaluated")
-    columns = dict.fromkeys(["candidate_idx", "genome", *problem.objectives, "net_bend", "bend_strength", "total_length"])
+    columns = dict.fromkeys(["candidate_idx", "genome", *problem.objectives, "net_bend", "bend_strength", "dispersion_x", "dispersion_px", "total_length"])
     print(pareto.sort_values("sigma_tau")[list(columns)].to_string(float_format=lambda x: f"{x:.3e}"))
     print(f"\nreport written to {report_dir}")

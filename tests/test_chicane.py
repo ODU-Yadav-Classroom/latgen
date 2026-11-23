@@ -101,6 +101,27 @@ def test_optimizer_keeps_the_line_straight(beam):
     assert type(lattice.elements[0]) is cheetah.Dipole # input not changed
 
 
+def lattice_dispersion(lattice, beam) -> tuple[float, float]:
+    R = lattice.first_order_transfer_map(beam.energy, beam.species)
+    return abs(R[0, 5].item()), abs(R[1, 5].item())
+
+
+def test_optimizer_closes_the_dispersion(beam):
+    """B Q B Q B: with max_dispersion, |R16| and |R26| end near or below it; without, they stay open."""
+    lattice = build_lattice([Gene.B, Gene.Q, Gene.B, Gene.Q, Gene.B], 4.0, BRHO, seed=0)
+    closed, _ = ChicaneOptimization(iterations=100, max_net_bend=1e-3, max_dispersion=1e-3).optimize(lattice, beam, 4.0)
+    assert max(lattice_dispersion(closed, beam)) < 1.5e-3
+    open_, _ = ChicaneOptimization(iterations=100, max_net_bend=1e-3).optimize(lattice, beam, 4.0)
+    assert max(lattice_dispersion(open_, beam)) > 1e-2
+
+
+def test_bend_weight_prefers_small_bends(beam):
+    lattice = build_lattice([Gene.B, Gene.B, Gene.B, Gene.B], 4.0, BRHO, seed=0)
+    plain, _ = ChicaneOptimization(iterations=100, max_net_bend=1e-3).optimize(lattice, beam, 4.0)
+    small, _ = ChicaneOptimization(iterations=100, max_net_bend=1e-3, bend_weight=1.0).optimize(lattice, beam, 4.0)
+    assert bend_strength(small) < bend_strength(plain)
+
+
 def test_optimizer_needs_a_bunch_length(beam):
     """ie: a time-start distgen beam that was not drifted to z (every tau = 0)"""
     cov = beam.cov.clone()
@@ -122,6 +143,7 @@ def test_evaluator_results(beam):
     assert result["sigma_tau"] == pytest.approx(abs(exit_beam.sigma_tau.item()))
     assert result["projected_emittance_x"] == pytest.approx(exit_beam.projected_emittance_x.item())
     assert result["bend_strength"] == pytest.approx(bend_strength(result["lattice"]))
+    assert (result["dispersion_x"], result["dispersion_px"]) == pytest.approx(lattice_dispersion(result["lattice"], beam))
 
 
 def test_evaluator_checks_its_optimizer(beam):

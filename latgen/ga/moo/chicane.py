@@ -1,7 +1,8 @@
 """Chicane problem (scripts/chicane_run.py, findings in latgen/ga/moo/chicane.md)
 - chirped_beam: distgen input (templates/distgen30MeV_chirped.yaml)
 - ChicaneDipole: dipole whose faces stay at angle/2 while its angle changes
-- ChicaneOptimization: BoundedOptimization that also shortens the bunch and keeps the line straight
+- ChicaneOptimization: BoundedOptimization that also shortens the bunch and keeps the line straight,
+  optionally closes the dispersion (max_dispersion) and prefers small bends (bend_weight)
 - ChicaneEvaluator, ChicaneProblem: add sigma_tau, projected_emittance_x and bend_strength to the results / objectives;
   the GA compares log10 objectives (ChicaneGenerationLog keeps the log in metres for analysis.py)
 """
@@ -30,11 +31,14 @@ from latgen.optim.bounded import (
 )
 from latgen.optim.gradient import beam_loss, loss_scale
 
-CHICANE_OBSERVABLES = (*OBSERVABLES, "sigma_tau", "projected_emittance_x", "bend_strength")
+CHICANE_OBSERVABLES = (
+    *OBSERVABLES, "sigma_tau", "projected_emittance_x", "bend_strength", "dispersion_x", "dispersion_px",
+)
 CHICANE_OBJECTIVES = ("sigma_x", "sigma_y", "centroid", "sigma_tau")
 # sigma_tau (m, exit bunch length), 
 # projected_emittance_x (m rad, exit; grows only when dispersion is left open)
 # bend_strength (1/m, see bend_strength())
+# dispersion_x, dispersion_px: |R16| (m) and |R26| (rad) of the whole lattice, 0 for a closed chicane
 
 
 def chirped_beam(distgen_input: str) -> cheetah.ParticleBeam:
@@ -96,21 +100,31 @@ def bend_strength(lattice: cheetah.Segment) -> float:
 
 class ChicaneOptimization(BoundedOptimization):
     """BoundedOptimization for the chicane problem. optimize() is BoundedOptimization.optimize with
-    three changes (marked "chicane:"):
+    these changes (marked "chicane:"):
      - every cheetah.Dipole is replaced with a ChicaneDipole
      - loss = beam_loss * (sigma_tau / entrance sigma_tau)^2, ie: log(loss) = log(beam_loss) + log(tau^2)
        a 10 % shorter bunch is worth as much as a 10 % smaller beam_loss
      - with max_net_bend, |sum of dipole angles| above it adds penalty_weight * (excess / max_net_bend)^2,
        like max_beam_size, so the optimizer keeps the lattice a linac! (before only the GA saw net bend)
+     - with max_dispersion, |R16| (m) and |R26| (rad) above it add penalty_weight * (excess / max_dispersion)^2.
+       R16, R26 are measured directly: a probe beam with delta + 1 is tracked along, and
+       (probe - beam) centroid = (R16, R26) since the tracking is linear. default off.
+     - bend_weight (m) adds bend_weight * bend_strength to the log loss: prefer small bends (less SR) default off.
     """
+    max_dispersion: float | None = None 
+    bend_weight: float = 0.0
 
     def __init__(
         self, iterations: int = 300, moments_only: bool = True, penalty_weight: float = 1e3,
-        max_net_bend: float | None = None,
+        max_net_bend: float | None = None, max_dispersion: float | None = None, bend_weight: float = 0.0,
     ) -> None:
-        """max_net_bend: limit (rad) on |sum of dipole angles|, None for no limit. Use the evaluator's."""
+        """max_net_bend: limit (rad) on |sum of dipole angles|, None for no limit. Use the evaluator's.
+        max_dispersion: limit on |R16| (m) and |R26| (rad) of the lattice, None for no limit.
+        bend_weight: weight (m) of bend_strength in the log loss, 0 for none."""
         super().__init__(iterations, moments_only, penalty_weight)
         self.max_net_bend = max_net_bend
+        self.max_dispersion = max_dispersion
+        self.bend_weight = bend_weight
 
     def optimize(
         self,
@@ -135,6 +149,14 @@ class ChicaneOptimization(BoundedOptimization):
         best_loss, best_variables = float("inf"), variables.detach().clone()
         best_exit_loss = float("inf")
         dipole_angles = _dipole_angles(lattice) # chicane
+        dipole_lengths = torch.tensor( # chicane: fixed, only the angles are optimized
+            [lattice.elements[int(name.split(".")[1])].length.item() for name in dipole_angles], dtype=torch.float64,
+        )
+        probe = None # chicane: dispersion probe, the beam's centroid with delta + 1
+        if self.max_dispersion is not None:
+            probe = _moments(beam)
+            with torch.no_grad():
+                probe.mu[..., 5] += 1.0
 
         # "elements.<i>.<param>"
         per_element: dict[int, list[tuple[str, str]]] = {}
@@ -149,9 +171,12 @@ class ChicaneOptimization(BoundedOptimization):
             values = bounded.physical(variables)
 
             out, penalty = beam, torch.zeros((), dtype=torch.float64)
+            out_probe, extra = probe, torch.zeros((), dtype=torch.float64) # chicane
             for i, ele in enumerate(lattice.elements):
                 params = {param: values[name] for name, param in per_element.get(i, [])}
                 out = functional_call(ele, params, (out,))
+                if out_probe is not None:
+                    out_probe = functional_call(ele, params, (out_probe,))
                 if max_beam_size is not None:
                     excess = torch.relu(_beam_extent(out) / max_beam_size - 1.0)
                     penalty = penalty + (excess ** 2).sum()
@@ -161,14 +186,24 @@ class ChicaneOptimization(BoundedOptimization):
                 net_bend = torch.stack([values[name] for name in dipole_angles]).sum()
                 penalty = penalty + torch.relu(net_bend.abs() / self.max_net_bend - 1.0) ** 2
 
+            # chicane: dispersion penalty, (R16, R26) from the probe
+            if out_probe is not None:
+                eta = torch.stack([out_probe.mu_x - out.mu_x, out_probe.mu_px - out.mu_px])
+                extra = extra + self.penalty_weight * (torch.relu(eta.abs() / self.max_dispersion - 1.0) ** 2).sum()
+
+            # chicane: small bends
+            if self.bend_weight and dipole_angles:
+                angles = torch.stack([values[name] for name in dipole_angles])
+                extra = extra + self.bend_weight * (angles ** 2 / dipole_lengths).sum()
+
             # chicane: bunch length in the exit loss (product = sum of logs)
             exit_loss = beam_loss(out, scale) * (out.sigma_tau / tau_scale) ** 2
-            loss = torch.log(exit_loss + 1e-30) + self.penalty_weight * penalty
+            loss = torch.log(exit_loss + 1e-30) + extra + self.penalty_weight * penalty
             loss.backward()
             # the line search can end on a worse point than one it already visited
             if loss.item() < best_loss:
                 best_loss, best_variables = loss.item(), variables.detach().clone()
-                best_exit_loss = exit_loss.item()
+                best_exit_loss = (exit_loss * torch.exp(extra)).item() # chicane: = exit_loss with both off
             return loss
 
         optimizer = torch.optim.LBFGS(
@@ -208,6 +243,9 @@ class ChicaneEvaluator(LatticeEvaluator):
         result["sigma_tau"] = abs(exit_beam.sigma_tau.item())
         result["projected_emittance_x"] = exit_beam.projected_emittance_x.item()
         result["bend_strength"] = bend_strength(result["lattice"])
+        with torch.no_grad():
+            R = result["lattice"].first_order_transfer_map(self.beam.energy, self.beam.species)
+        result["dispersion_x"], result["dispersion_px"] = abs(R[0, 5].item()), abs(R[1, 5].item())
         return result
 
 
