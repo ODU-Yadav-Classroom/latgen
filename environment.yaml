@@ -11,4 +11,6 @@ dependencies:
   - ipykernel
   - matplotlib
   - pip:
-      - -e .
+      # - -e .
+      # Dev
+      - -e .[dev]

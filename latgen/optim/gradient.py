@@ -27,9 +27,7 @@ _LOSS_SCALE_BY = {
 def _loss_scale(beam: cheetah.Beam) -> torch.Tensor:
     """Per-observable normalization by each plane's entrance beam size"""
     with torch.no_grad():
-        return torch.stack(
-            [getattr(beam, _LOSS_SCALE_BY[name]) for name in BEAM_OBSERVABLES]
-        )
+        return torch.stack([getattr(beam, _LOSS_SCALE_BY[name]) for name in BEAM_OBSERVABLES])
 
 
 def _beam_loss(outgoing: cheetah.Beam, scale: torch.Tensor) -> torch.Tensor:
@@ -124,12 +122,9 @@ class GradientOptimization:
         best_loss = float("inf")
         best_state: dict | None = None
 
-        loss_history: dict[str, list[float]] = {
-            name: [] for name in ("loss", *BEAM_OBSERVABLES)
-        }
+        loss_history: dict[str, list[float]] = {name: [] for name in ("loss", *BEAM_OBSERVABLES)}
         value_history: dict[str, dict[str, list]] = {
-            element: {attr: [] for attr in params}
-            for element, params in designated.items()
+            element: {attr: [] for attr in params} for element, params in designated.items()
         }
 
         for _ in range(self.epochs):

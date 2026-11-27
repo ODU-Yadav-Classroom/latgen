@@ -10,7 +10,7 @@ dependencies = [
     "pymoo>=0.6.2",
 ]
 
-[dependency-groups]
+[project.optional-dependencies]
 dev = [
     # Add Optional Dependencies
     "mypy>=2.0.0,<3.0.0",
@@ -23,6 +23,7 @@ dev = [
 
 [tool.ruff]
 extend-exclude = ["*.ipynb"]
+line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I"]
