@@ -34,7 +34,7 @@ def max_beam_size(lattice: cheetah.Segment, beam: cheetah.Beam) -> float:
     lattice = copy.deepcopy(lattice).to(torch.float64)
     beam = _moments(beam).to(torch.float64)
     largest = 0.0
-    for ele in lattice.elements: # type: ignore
+    for ele in lattice.elements:  # type: ignore
         beam = ele.track(beam)
         largest = max(largest, _beam_extent(beam).max().item())
     return largest
@@ -62,7 +62,7 @@ class _BoundedParameters:
         floors: list[float] = []
         fixed_length = 0.0
 
-        for i, ele in enumerate(lattice.elements): # type: ignore
+        for i, ele in enumerate(lattice.elements):  # type: ignore
             params = dict(ele.named_parameters(recurse=False))
             if isinstance(ele, cheetah.Drift):
                 if "length" in params:
@@ -196,7 +196,7 @@ class BoundedOptimization:
             values = bounded.physical(variables)
 
             out, penalty = beam, torch.zeros((), dtype=torch.float64)
-            for i, ele in enumerate(lattice.elements): # type: ignore
+            for i, ele in enumerate(lattice.elements):  # type: ignore
                 params = {param: values[name] for name, param in per_element.get(i, [])}
                 out = functional_call(ele, params, (out,))
                 if max_beam_size is not None:
