@@ -1,8 +1,8 @@
-"""Bounded (reparametrized) L-BFGS optimization of a cheetah lattice
+"""Bounded L-BFGS optimization of a cheetah lattice
 
 Attributes:
-    BoundedOptimization - optimizes a lattice's parameters strictly inside their physical bounds
-    max_beam_size - largest rms beam distance from the axis at any element exit
+    BoundedOptimization - Optimizes a lattice's parameters strictly inside their physical bounds
+    max_beam_size - Largest RMS beam distance from the axis at any element exit
 """
 
 from __future__ import annotations
@@ -13,71 +13,56 @@ import cheetah  # type: ignore
 import torch
 from torch.func import functional_call
 
-from latgen.optim.gradient import beam_loss, loss_scale
+from .utils import _beam_loss, _loss_scale, _beam_extent, _moments, _clear_transfer_map_cache
 
-# parameters bounded by +-metadata["max_k1"] / +-metadata["max_angle"]
 _K1_PARAMS = ("k1",)
 _ANGLE_PARAMS = ("angle", "horizontal_angle", "vertical_angle")
-# keeps the inverse of tanh / sigmoid finite for starting values on a bound
 _EDGE = 1e-3
-
-
-def _beam_extent(beam: cheetah.Beam) -> torch.Tensor:
-    """rms distance of the particles from the beamline axis per plane, sqrt(mu^2 + sigma^2):
-    beam size and centroid offset together, as an aperture sees them."""
-    return torch.stack([
-        torch.sqrt(beam.mu_x ** 2 + beam.sigma_x ** 2),
-        torch.sqrt(beam.mu_y ** 2 + beam.sigma_y ** 2),
-    ])
 
 
 @torch.no_grad()
 def max_beam_size(lattice: cheetah.Segment, beam: cheetah.Beam) -> float:
-    """Largest rms beam distance from the axis (see _beam_extent), over both planes and all
-    element exits, tracked on the beam's moments in float64.
+    """Largest RMS beam distance from the axis, over both planes and all element exits
 
-    In a drift the beam's second moments are quadratic in s, so their maximum is at an element
-    boundary; inside the short magnets the beam barely changes.
+    Args:
+        lattice: Cheetah lattice to check beam size in
+        beam: The starting beam in question
+
+    Returns:
+        The largest size of the beam at any point in the lattice
     """
     lattice = copy.deepcopy(lattice).to(torch.float64)
     beam = _moments(beam).to(torch.float64)
     largest = 0.0
-    for ele in lattice.elements:
+    for ele in lattice.elements: # type: ignore
         beam = ele.track(beam)
         largest = max(largest, _beam_extent(beam).max().item())
     return largest
 
 
-def _moments(beam: cheetah.Beam) -> cheetah.ParameterBeam:
-    """The beam's first and second moments, as a new beam (never the caller's)."""
-    if isinstance(beam, cheetah.ParticleBeam):
-        return beam.as_parameter_beam()
-    return copy.deepcopy(beam)
-
-
-def _clear_transfer_map_cache(lattice: cheetah.Segment) -> None:
-    """cheetah caches transfer maps keyed by id(tensor). functional_call passes new tensors every
-    step, and a new tensor can reuse a freed one's id, so a stale (graph-freed) map comes back."""
-    for module in lattice.modules():
-        module.__dict__.pop("_cache", None)
-
-
 class _BoundedParameters:
-    """Unconstrained variables <-> a lattice's physical parameters, which always stay in bounds.
+    """Unconstrained variables to a lattice's physical parameters (stays in bounds).
+    Targets `k1`, `angles`, and drift lengths
 
-    - k1 / angles: value = bound * tanh(u)
-    - drifts: length_i = min_length_i + softmax(w)_i * excess, where the total excess above the
-      minimum lengths is ex_min + (ex_max - ex_min) * sigmoid(t), so the lattice length is always
-      within [min_lattice_length, max_lattice_length] (see project_to_constraints for the same bounds).
+    Attributes:
+        k1: Quadrupole strenght
+        angles: Corrector angles
+        drifts: Drift lengths
     """
 
-    def __init__(self, lattice: cheetah.Segment, max_lattice_length: float, min_lattice_length: float):
-        self.bounded: list[tuple[str, float]] = []   # (parameter name, bound)
+    def __init__(
+        self,
+        lattice: cheetah.Segment,
+        max_lattice_length: float,
+        min_lattice_length: float,
+    ):
+        """Constructor for _BoundedParameters"""
+        self.bounded: list[tuple[str, float]] = []  # (parameter name, bound)
         self.drifts: list[str] = []
         floors: list[float] = []
         fixed_length = 0.0
 
-        for i, ele in enumerate(lattice.elements):
+        for i, ele in enumerate(lattice.elements): # type: ignore
             params = dict(ele.named_parameters(recurse=False))
             if isinstance(ele, cheetah.Drift):
                 if "length" in params:
@@ -94,7 +79,9 @@ class _BoundedParameters:
                 elif name in _ANGLE_PARAMS and "max_angle" in ele.metadata:
                     bound = ele.metadata["max_angle"]
                 else:
-                    raise ValueError(f"No bound known for parameter '{name}' of element {ele.name}.")
+                    raise ValueError(
+                        f"No bound known for parameter '{name}' of element {ele.name}."
+                    )
                 self.bounded.append((f"elements.{i}.{name}", bound))
 
         self.floors = torch.tensor(floors, dtype=torch.float64)
@@ -102,7 +89,6 @@ class _BoundedParameters:
         self.ex_max = max(max_lattice_length - fixed_length - floor, 0.0)
         self.ex_min = min(max(min_lattice_length - fixed_length - floor, 0.0), self.ex_max)
 
-        # start from the lattice's current values
         current = dict(lattice.named_parameters())
         u = [
             torch.atanh((current[name].detach() / bound).clamp(-1 + _EDGE, 1 - _EDGE))
@@ -118,6 +104,7 @@ class _BoundedParameters:
         self.variables = torch.cat(parts).clone().requires_grad_(True)
 
     def physical(self, variables: torch.Tensor) -> dict[str, torch.Tensor]:
+        """Get the physically bound values"""
         n = len(self.bounded)
         values = {
             name: bound * torch.tanh(variables[j]) for j, (name, bound) in enumerate(self.bounded)
@@ -131,42 +118,35 @@ class _BoundedParameters:
 
     @torch.no_grad()
     def write(self, lattice: cheetah.Segment, variables: torch.Tensor) -> None:
+        """Write to the dictionary"""
         params = dict(lattice.named_parameters())
         for name, value in self.physical(variables).items():
             params[name].fill_(value.item())
 
 
 class BoundedOptimization:
-    """Minimize the exit spot size and centroid of a lattice with L-BFGS, inside physical bounds.
+    """Minimize the exit spot size and centroid of a lattice with L-BFGS, inside physical bounds
 
-    Every optimizable parameter is mapped from an unconstrained variable (see _BoundedParameters),
-    so no step can leave the bounds and no projection/clamping is needed. This keeps the problem
-    smooth, which lets L-BFGS converge in a few hundred iterations where a projected Adam with one
-    learning rate for meters, 1/m^2 and radians does not.
-
-    The loss is log(beam_loss): spot sizes span orders of magnitude, and the log keeps
-    pulling once they are small. With max_beam_size, every element exit whose rms beam distance
-    from the axis (see _beam_extent) exceeds it adds penalty_weight * (excess / max_beam_size)^2.
-    Without that limit, the smallest exit spot comes from blowing the beam up to meters inside
-    the lattice and refocusing it, which is neither buildable nor numerically meaningful.
-
-    Tracking runs in float64: focusing a beam by orders of magnitude cancels large terms of the
-    transfer maps, and in float32 the optimizer finds "spots" that are rounding error.
+    Every optimizable parameter is mapped from an unconstrained variable, so no step can leave the
+    bounds. This keeps the problem smooth, which lets L-BFGS converge in a few hundred iterations.
 
     Bounds come from element metadata: quadrupole "max_k1", dipole / corrector "max_angle",
-    drift "min_length" (0 if not given), plus the lattice length bounds passed to optimize().
+    drift "min_length" (0 if not given), plus the lattice length bounds passed to `optimize()`.
     """
 
     def __init__(
-        self, iterations: int = 300, moments_only: bool = True, penalty_weight: float = 1e3
+        self,
+        iterations: int = 300,
+        moments_only: bool = True,
+        penalty_weight: float = 1e3,
     ) -> None:
-        """
+        """Constructor for BoundedOptimization
+
         Args:
             iterations: Maximum L-BFGS iterations
             moments_only: Optimize on the beam's first and second moments (ParameterBeam) instead
-                of its particles. Exact (to float precision) for first-order tracking, which is what
-                cheetah uses for drifts, quadrupoles and correctors, and much faster.
-            penalty_weight: weight of the max_beam_size penalty (see optimize)
+                of its particles. Exact (to float precision) for first-order tracking and faster
+            penalty_weight: weight of the max_beam_size penalty
         """
         self.iterations = iterations
         self.moments_only = moments_only
@@ -180,22 +160,30 @@ class BoundedOptimization:
         min_lattice_length: float = 0.0,
         max_beam_size: float | None = None,
     ) -> tuple[cheetah.Segment, float]:
-        """Returns a (copied) optimized lattice and its beam_loss.
+        """Optimize a Cheetah lattice and return the strengths and loss
 
-        max_beam_size: limit (m) on the rms beam distance from the axis at every element exit,
-            enforced by a penalty (so it can be exceeded slightly); None for no limit.
+        Args:
+            lattice: Cheetah lattice to optimize
+            beam: Input beam
+            max_lattice_length: Maximum allowed lattice length
+            min_lattice_length: Minimum allowed lattice length
+            max_beam_size: Limit on the RMS beam distance from the axis at every element exit
+                enforced by a penalty (so it can be exceeded slightly)
+
+        Returns:
+            Optimized Cheetah segment and loss value
         """
         result = copy.deepcopy(lattice)
         lattice = copy.deepcopy(lattice).to(torch.float64)
         beam = (_moments(beam) if self.moments_only else copy.deepcopy(beam)).to(torch.float64)
-        scale = loss_scale(beam)
+        scale = _loss_scale(beam)
 
         bounded = _BoundedParameters(lattice, max_lattice_length, min_lattice_length)
         variables = bounded.variables
         best_loss, best_variables = float("inf"), variables.detach().clone()
         best_exit_loss = float("inf")
 
-        # "elements.<i>.<param>" -> element i's own parameter names, for functional_call per element
+        # `elements.<i>.<param>` to element i's own parameter names, for functional_call per element
         per_element: dict[int, list[tuple[str, str]]] = {}
         for name in bounded.physical(variables.detach()):
             _, i, param = name.split(".")
@@ -208,20 +196,21 @@ class BoundedOptimization:
             values = bounded.physical(variables)
 
             out, penalty = beam, torch.zeros((), dtype=torch.float64)
-            for i, ele in enumerate(lattice.elements):
+            for i, ele in enumerate(lattice.elements): # type: ignore
                 params = {param: values[name] for name, param in per_element.get(i, [])}
                 out = functional_call(ele, params, (out,))
                 if max_beam_size is not None:
                     excess = torch.relu(_beam_extent(out) / max_beam_size - 1.0)
-                    penalty = penalty + (excess ** 2).sum()
+                    penalty = penalty + (excess**2).sum()
 
-            exit_loss = beam_loss(out, scale)
+            exit_loss = _beam_loss(out, scale)
             loss = torch.log(exit_loss + 1e-30) + self.penalty_weight * penalty
             loss.backward()
-            # the line search can end on a worse point than one it already visited
+
             if loss.item() < best_loss:
                 best_loss, best_variables = loss.item(), variables.detach().clone()
                 best_exit_loss = exit_loss.item()
+
             return loss
 
         optimizer = torch.optim.LBFGS(

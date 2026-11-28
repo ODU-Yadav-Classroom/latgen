@@ -8,32 +8,13 @@ import copy
 from typing import Callable
 from warnings import deprecated
 
+from .utils import _beam_loss, _loss_scale
+
 import cheetah  # type: ignore
 import torch
 import torch.nn as nn
-import torch.nn.functional as F
 
-# Beam properties driven towards zero at the end of the lattice
 BEAM_OBSERVABLES = ("mu_x", "sigma_x", "mu_y", "sigma_y")
-# Entrance beam size each observable is measured in
-_LOSS_SCALE_BY = {
-    "mu_x": "sigma_x",
-    "sigma_x": "sigma_x",
-    "mu_y": "sigma_y",
-    "sigma_y": "sigma_y",
-}
-
-
-def _loss_scale(beam: cheetah.Beam) -> torch.Tensor:
-    """Per-observable normalization by each plane's entrance beam size"""
-    with torch.no_grad():
-        return torch.stack([getattr(beam, _LOSS_SCALE_BY[name]) for name in BEAM_OBSERVABLES])
-
-
-def _beam_loss(outgoing: cheetah.Beam, scale: torch.Tensor) -> torch.Tensor:
-    """Mean square of the exit observables, each in units of `loss_scale`"""
-    observed = torch.stack([getattr(outgoing, name) for name in BEAM_OBSERVABLES])
-    return F.mse_loss(observed / scale, torch.zeros_like(observed))
 
 
 @deprecated("Utilize the BoundedOptimization class instead")
