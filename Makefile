@@ -8,7 +8,7 @@ ifdef HAS_CRUN
 CONDA_CREATE := mkdir -p $(HOME)/envs && yes | crun -c -s -p $(ENV_PATH)
 CONDA_UPDATE := crun -p $(ENV_PATH) conda env update -f $(ENV_FILE)
 else
-CONDA_CREATE := conda create -y -n $(ENV_NAME) python=3.10
+CONDA_CREATE := conda create -y -n $(ENV_NAME) python=3.13
 CONDA_UPDATE := conda env update -n $(ENV_NAME) -f $(ENV_FILE)
 endif
 
