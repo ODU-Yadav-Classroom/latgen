@@ -112,7 +112,6 @@ latgen/
 │   └── ga/                 # Outer-loop genetic algorithms
 ├── scripts/                # Command-line entry points
 ├── templates/              # Distgen input beam definitions
-├── ares/                   # ARES beamline reference lattice files
 ├── notebooks/              # Exploratory Jupyter notebooks
 ├── tests/                  # Pytest suite
 ├── docs/                   # Design notes (genetic algorithm reference)
