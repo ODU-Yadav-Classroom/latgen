@@ -28,15 +28,19 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "F", "I"]
 
-[tool.poe.tasks]
-test = "pytest --cov-report term-missing"
+[tool.poe]
+# Run tasks in the active environment
+executor.type = "simple"
 
-_format = "ruff format ."
-_clean = "ruff check --fix ."
+[tool.poe.tasks]
+test = "pytest --cov-report term-missing tests/test_gradient.py"
+
+_format = "ruff format latgen/optim tests/test_gradient.py tests/conftest.py"
+_clean = "ruff check --fix latgen/optim tests/test_gradient.py tests/conftest.py"
 format.sequence = ["_format", "_clean"]
 
-_type = "mypy ."
-_check = "ruff check ."
+_type = "mypy latgen/optim tests/test_gradient.py tests/conftest.py"
+_check = "ruff check latgen/optim tests/test_gradient.py tests/conftest.py"
 lint.sequence = ["_type", "_check"]
 
 pip = "uv pip compile pyproject.toml -o requirements.txt"

@@ -6,8 +6,9 @@ import torch
 import torch.nn as nn
 from distgen import Generator  # type: ignore
 
-from latgen.ga.genome import LatgenGenomeConfig
 from latgen.ga.genes import Element
+from latgen.ga.genome import LatgenGenomeConfig
+
 
 @pytest.fixture
 def genome_config(beam) -> LatgenGenomeConfig:
@@ -114,6 +115,6 @@ def beam() -> cheetah.ParticleBeam:
 
     return cheetah.ParticleBeam.from_openpmd_particlegroup(
         particles,
-        energy=torch.tensor(particles["mean_energy"]),
+        energy=torch.tensor(particles["mean_energy"], dtype=torch.float32),
         dtype=torch.float32,
     )

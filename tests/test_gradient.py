@@ -32,9 +32,7 @@ def test_value_history_tracks_designated_parameters(lattice, beam):
         "vcor1": {"angle"},
     }
     assert all(
-        len(history) == EPOCHS
-        for attrs in value_history.values()
-        for history in attrs.values()
+        len(history) == EPOCHS for attrs in value_history.values() for history in attrs.values()
     )
 
 
@@ -59,9 +57,7 @@ def test_no_parameters_raises(beam):
     lattice = cheetah.Segment(
         elements=[
             cheetah.Drift(length=torch.tensor(1.0), name="d1"),
-            cheetah.Quadrupole(
-                length=torch.tensor(0.1), k1=torch.tensor(5.0), name="q1"
-            ),
+            cheetah.Quadrupole(length=torch.tensor(0.1), k1=torch.tensor(5.0), name="q1"),
         ]
     )
 
