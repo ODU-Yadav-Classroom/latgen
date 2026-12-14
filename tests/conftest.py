@@ -22,29 +22,38 @@ def genome_config(beam) -> LatgenGenomeConfig:
 
 @pytest.fixture
 def lattice() -> cheetah.Segment:
-    """Small segment with quadrupoles and correctors designated as parameters"""
+    """Small segment with quadrupoles and correctors designated as parameters
+
+    Metadata holds the bounds BoundedOptimization needs (GradientOptimization ignores them).
+    """
     return cheetah.Segment(
         elements=[
             cheetah.Drift(length=torch.tensor(0.5), name="d1"),
             cheetah.Quadrupole(
-                length=torch.tensor(0.1), k1=nn.Parameter(torch.tensor(5.0)), name="q1"
+                length=torch.tensor(0.1),
+                k1=nn.Parameter(torch.tensor(5.0)),
+                name="q1",
+                metadata={"max_k1": 10.0},
             ),
             cheetah.Drift(length=torch.tensor(0.5), name="d2"),
             cheetah.HorizontalCorrector(
                 length=torch.tensor(0.05),
                 angle=nn.Parameter(torch.tensor(0.0)),
                 name="hcor1",
+                metadata={"max_angle": 5e-3},
             ),
             cheetah.VerticalCorrector(
                 length=torch.tensor(0.05),
                 angle=nn.Parameter(torch.tensor(0.0)),
                 name="vcor1",
+                metadata={"max_angle": 5e-3},
             ),
             cheetah.Drift(length=torch.tensor(0.5), name="d3"),
             cheetah.Quadrupole(
                 length=torch.tensor(0.1),
                 k1=nn.Parameter(torch.tensor(-5.0)),
                 name="q2",
+                metadata={"max_k1": 10.0},
             ),
             cheetah.Drift(length=torch.tensor(1.0), name="d4"),
         ],

@@ -33,14 +33,14 @@ select = ["E", "F", "I"]
 executor.type = "simple"
 
 [tool.poe.tasks]
-test = "pytest --cov-report term-missing tests/test_gradient.py"
+test = "pytest --cov=latgen --cov-report term-missing tests/test_gradient.py tests/test_bounded.py"
 
-_format = "ruff format latgen/optim tests/test_gradient.py tests/conftest.py"
-_clean = "ruff check --fix latgen/optim tests/test_gradient.py tests/conftest.py"
+_format = "ruff format latgen/optim tests/test_gradient.py tests/conftest.py tests/test_bounded.py"
+_clean = "ruff check --fix latgen/optim tests/test_gradient.py tests/conftest.py tests/test_bounded.py"
 format.sequence = ["_format", "_clean"]
 
-_type = "mypy latgen/optim tests/test_gradient.py tests/conftest.py"
-_check = "ruff check latgen/optim tests/test_gradient.py tests/conftest.py"
+_type = "mypy latgen/optim tests/test_gradient.py tests/conftest.py tests/test_bounded.py"
+_check = "ruff check latgen/optim tests/test_gradient.py tests/conftest.py tests/test_bounded.py"
 lint.sequence = ["_type", "_check"]
 
 pip = "uv pip compile pyproject.toml -o requirements.txt"
