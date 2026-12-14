@@ -13,7 +13,7 @@ import cheetah  # type: ignore
 import torch
 from torch.func import functional_call
 
-from .utils import _beam_loss, _loss_scale, _beam_extent, _moments, _clear_transfer_map_cache
+from .utils import _beam_extent, _beam_loss, _clear_transfer_map_cache, _loss_scale, _moments
 
 _K1_PARAMS = ("k1",)
 _ANGLE_PARAMS = ("angle", "horizontal_angle", "vertical_angle")

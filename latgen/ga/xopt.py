@@ -14,7 +14,9 @@ from xopt import Evaluator, Xopt, VOCS
 from xopt.generators.ga.operators import CrossoverOperator, MutationOperator
 
 from latgen.optim.bounded import BoundedOptimization, max_beam_size
-from latgen.optim.gradient import BEAM_OBSERVABLES, GradientOptimization, beam_loss, loss_scale
+from latgen.optim.gradient import BEAM_OBSERVABLES, GradientOptimization
+from latgen.optim.utils import _beam_loss as beam_loss
+from latgen.optim.utils import _loss_scale as loss_scale
 from latgen.ga.genome import BEAM_SIZE_TOLERANCE, LatgenGenomeConfig
 from latgen.ga.custom_nsga2 import SeededNSGA2Generator
 from latgen.ga.lattice import apply_element_settings

@@ -2,17 +2,25 @@
 
 Attributes:
     GradientOptimization - Class responsible for optimizing arbitrary lattice
+
+Example:
+    Given a cheetah `lattice` whose tunable values are `nn.Parameter` and an input `beam`:
+
+    >>> optimizer = GradientOptimization(epochs=500, lr=1e-2)
+    >>> optimized, loss_history, value_history = optimizer.optimize(lattice, beam)
+    >>> loss_history["loss"][-1]        # final loss
+    >>> value_history["q1"]["k1"][-1]   # final k1 of element "q1"
 """
 
 import copy
-from typing import Callable
+from typing import Callable, Iterable, cast
 from warnings import deprecated
-
-from .utils import _beam_loss, _loss_scale
 
 import cheetah  # type: ignore
 import torch
 import torch.nn as nn
+
+from .utils import _beam_loss, _loss_scale
 
 BEAM_OBSERVABLES = ("mu_x", "sigma_x", "mu_y", "sigma_y")
 
@@ -57,7 +65,7 @@ class GradientOptimization:
     ) -> dict[str, dict[str, nn.Parameter]]:
         """Collect the parameters designated for optimization in a lattice"""
         designated = {}
-        for element in lattice.flattened().elements:  # type: ignore
+        for element in cast(Iterable[cheetah.Element], lattice.flattened().elements):
             params = dict(element.named_parameters(recurse=False))
             if params:
                 designated[element.name] = params
