@@ -1,10 +1,10 @@
-"""Chicane problem (scripts/chicane_run.py, findings in latgen/ga/moo/chicane.md)
+"""Chicane problem (scripts/chicane_run.py, findings in docs/chicane.md)
 - chirped_beam: distgen input (templates/distgen30MeV_chirped.yaml)
 - ChicaneDipole: dipole whose faces stay at angle/2 while its angle changes
 - ChicaneOptimization: BoundedOptimization that also shortens the bunch and keeps the line straight,
   optionally closes the dispersion (max_dispersion) and prefers small bends (bend_weight)
-- ChicaneEvaluator, ChicaneProblem: add sigma_tau, projected_emittance_x and bend_strength to the results / objectives;
-  the GA compares log10 objectives (ChicaneGenerationLog keeps the log in metres for analysis.py)
+- ChicaneEvaluator, ChicaneProblem: add sigma_tau, projected_emittance_x and bend_strength to the results / objectives,
+  with log10 objectives (ChicaneGenerationLog keeps the log in metres for analysis.py)
 """
 from __future__ import annotations
 
@@ -110,21 +110,26 @@ class ChicaneOptimization(BoundedOptimization):
        R16, R26 are measured directly: a probe beam with delta + 1 is tracked along, and
        (probe - beam) centroid = (R16, R26) since the tracking is linear. default off.
      - bend_weight (m) adds bend_weight * bend_strength to the log loss: prefer small bends (less SR) default off.
+     - tau_only: the exit loss is (sigma_tau / entrance sigma_tau)^2 alone, without beam_loss (benchmark). default off.
     """
     max_dispersion: float | None = None 
     bend_weight: float = 0.0
+    tau_only: bool = False
 
     def __init__(
         self, iterations: int = 300, moments_only: bool = True, penalty_weight: float = 1e3,
         max_net_bend: float | None = None, max_dispersion: float | None = None, bend_weight: float = 0.0,
+        tau_only: bool = False,
     ) -> None:
         """max_net_bend: limit (rad) on |sum of dipole angles|, None for no limit. Use the evaluator's.
         max_dispersion: limit on |R16| (m) and |R26| (rad) of the lattice, None for no limit.
-        bend_weight: weight (m) of bend_strength in the log loss, 0 for none."""
+        bend_weight: weight (m) of bend_strength in the log loss, 0 for none.
+        tau_only: minimize the bunch length alone (no beam_loss)."""
         super().__init__(iterations, moments_only, penalty_weight)
         self.max_net_bend = max_net_bend
         self.max_dispersion = max_dispersion
         self.bend_weight = bend_weight
+        self.tau_only = tau_only
 
     def optimize(
         self,
@@ -197,7 +202,9 @@ class ChicaneOptimization(BoundedOptimization):
                 extra = extra + self.bend_weight * (angles ** 2 / dipole_lengths).sum()
 
             # chicane: bunch length in the exit loss (product = sum of logs)
-            exit_loss = beam_loss(out, scale) * (out.sigma_tau / tau_scale) ** 2
+            exit_loss = (out.sigma_tau / tau_scale) ** 2
+            if not self.tau_only:
+                exit_loss = beam_loss(out, scale) * exit_loss
             loss = torch.log(exit_loss + 1e-30) + extra + self.penalty_weight * penalty
             loss.backward()
             # the line search can end on a worse point than one it already visited
@@ -250,9 +257,7 @@ class ChicaneEvaluator(LatticeEvaluator):
 
 
 class ChicaneProblem(LatticeProblem):
-    """LatticeProblem that also allows the chicane observables as objectives (CHICANE_OBSERVABLES), and hands
-    pymoo log10 objectives. Pareto dominance is unchanged.
-    """
+    """LatticeProblem with CHICANE_OBSERVABLES and pymoo log10 objectives."""
 
     def __init__(
         self,
@@ -273,9 +278,7 @@ class ChicaneProblem(LatticeProblem):
 
 
 class ChicaneGenerationLog(GenerationLog):
-    """GenerationLog that stores the population's objectives in metres again (ChicaneProblem hands pymoo
-    log10 values), so analysis.py (ie: hypervolumes, which takes its own log10) works unchanged.
-    Replace the log after setup_nsga2: algorithm.callback = ChicaneGenerationLog()"""
+    """GenerationLog that stores the population's objectives in metres again so analysis.py works unchanged."""
 
     def notify(self, algorithm):
         super().notify(algorithm)

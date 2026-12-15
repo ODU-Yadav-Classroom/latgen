@@ -1,11 +1,6 @@
-"""Run (or resume) the chicane problem: NSGA-II / NSGA-III over layouts with a bunch-compression objective.
+"""Run (or resume) ChicaneProblem
 
-Same flow and outputs as scripts/moo_run.py, except with the chicane classes. 
-Also writes report/best_sigma_tau.json and _beam.png.
-Outputs in <out-root>/<run_name> (default .local/chicane_runs/<run_name>).
-
-A cheap local check:
-    python scripts/chicane_run.py templates/distgen30MeV_chirped.yaml smoke --n-genes 6 --pop-size 8 --n-gen 3 --restarts 1 --optim-iterations 50 --workers 4
+    python scripts/chicane_run.py templates/distgen30MeV_chirped.yaml --n-genes 6 --pop-size 8 --n-gen 3 --restarts 1 --optim-iterations 50 --workers 4
 """
 from __future__ import annotations
 
@@ -16,7 +11,7 @@ import os
 import matplotlib
 from pymoo.termination.max_gen import MaximumGenerationTermination
 
-matplotlib.use("Agg") # no display needed (ie: batch jobs)
+matplotlib.use("Agg") # no display needed
 import matplotlib.pyplot as plt
 
 from moo_run import evaluator_pool # scripts/moo_run.py: process pool over genomes
@@ -56,6 +51,8 @@ def parse_args() -> argparse.Namespace:
                         help="limit on |R16| (m) and |R26| (rad) in the inner loss, default none")
     parser.add_argument("--bend-weight", type=float, default=0.0,
                         help="weight (m) of bend_strength in the inner log loss (prefer small bends), default 0")
+    parser.add_argument("--tau-only", action="store_true",
+                        help="inner loss: bunch length alone (benchmark, use with --objectives sigma_tau)")
     parser.add_argument("--seed", type=int, default=0, help="seeds the evaluator, and the GA unless --ga-seed is given")
     parser.add_argument("--ga-seed", type=int, default=None)
     parser.add_argument("--workers", type=int, default=os.cpu_count() or 1)
@@ -80,6 +77,7 @@ if __name__ == "__main__":
             optimizer=ChicaneOptimization(
                 iterations=args.optim_iterations, max_net_bend=args.max_net_bend,
                 max_dispersion=args.max_dispersion, bend_weight=args.bend_weight,
+                tau_only=args.tau_only,
             ),
             max_lattice_length=args.max_lattice_length,
             min_drift_length=args.min_drift_length,
@@ -91,7 +89,7 @@ if __name__ == "__main__":
         problem = ChicaneProblem(args.n_genes, [Gene[name] for name in args.genes], evaluator, args.objectives)
         algorithm = setup_nsga2(problem, args.pop_size, args.n_gen, args.mutation_prob, seed=args.ga_seed,
                                 algorithm=args.algorithm)
-        algorithm.callback = ChicaneGenerationLog() # the GA sees log10 objectives; the log keeps metres
+        algorithm.callback = ChicaneGenerationLog() # GA sees log10 objectives but log keeps metres
 
     beam = algorithm.problem.evaluator.beam
     settings = run_settings(algorithm) | {
@@ -101,6 +99,7 @@ if __name__ == "__main__":
         "ga_objectives": "log10",
         "max_dispersion": algorithm.problem.evaluator.optimizer.max_dispersion,
         "bend_weight": algorithm.problem.evaluator.optimizer.bend_weight,
+        "tau_only": algorithm.problem.evaluator.optimizer.tau_only,
     }
     with open(os.path.join(output_dir, "settings.json"), "w") as f:
         json.dump(settings, f, indent=2)

@@ -122,6 +122,16 @@ def test_bend_weight_prefers_small_bends(beam):
     assert bend_strength(small) < bend_strength(plain)
 
 
+def test_tau_only_minimizes_the_bunch_length_alone(beam):
+    """B B B B with max_dispersion: tau_only compresses a closed chicane, and the exit loss is (tau / tau_in)^2 alone"""
+    lattice = build_lattice([Gene.B, Gene.B, Gene.B, Gene.B], 4.0, BRHO, seed=0)
+    optimizer = ChicaneOptimization(iterations=300, max_net_bend=1e-3, max_dispersion=1e-3, tau_only=True)
+    result, loss = optimizer.optimize(lattice, beam, 4.0)
+    ratio = result.track(beam).sigma_tau.abs().item() / beam.sigma_tau.item()
+    assert ratio < 0.6 and loss == pytest.approx(ratio ** 2, rel=1e-2) # + the small dispersion penalty left
+    assert max(lattice_dispersion(result, beam)) < 1.5e-3
+
+
 def test_optimizer_needs_a_bunch_length(beam):
     """ie: a time-start distgen beam that was not drifted to z (every tau = 0)"""
     cov = beam.cov.clone()
