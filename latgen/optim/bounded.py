@@ -42,10 +42,10 @@ def max_beam_size(lattice: cheetah.Segment, beam: cheetah.Beam) -> float:
 
 class _BoundedParameters:
     """Unconstrained variables to a lattice's physical parameters (stays in bounds).
-    Targets `k1`, `angles`, and drift lengths
+    Targets `k1`, `angles`, and drift lengths from the metadata.
 
     Attributes:
-        k1: Quadrupole strenght
+        k1: Quadrupole strength
         angles: Corrector angles
         drifts: Drift lengths
     """
@@ -146,7 +146,7 @@ class BoundedOptimization:
             iterations: Maximum L-BFGS iterations
             moments_only: Optimize on the beam's first and second moments (ParameterBeam) instead
                 of its particles. Exact (to float precision) for first-order tracking and faster
-            penalty_weight: weight of the max_beam_size penalty
+            penalty_weight: Weight of the max_beam_size penalty
         """
         self.iterations = iterations
         self.moments_only = moments_only
