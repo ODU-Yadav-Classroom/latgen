@@ -3,6 +3,18 @@
 Attributes:
     BoundedOptimization - Optimizes a lattice's parameters strictly inside their physical bounds
     max_beam_size - Largest RMS beam distance from the axis at any element exit
+
+Example:
+    Given an input `beam` and a cheetah `lattice` whose tunable values are `nn.Parameter` and whose
+    elements carry their bounds as metadata ("max_k1", "max_angle", "min_length"):
+
+    >>> optimizer = BoundedOptimization(iterations=300)
+    >>> optimized, loss = optimizer.optimize(
+    ...     lattice, beam, max_lattice_length=10.0, max_beam_size=5e-3
+    ... )
+    >>> loss                            # final exit loss, without the beam size penalty
+    >>> optimized.q1.k1                 # optimized k1 of element "q1"
+    >>> max_beam_size(optimized, beam)  # largest RMS beam distance from the axis
 """
 
 from __future__ import annotations
